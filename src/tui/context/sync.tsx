@@ -10,6 +10,7 @@ import { getSessionManager } from "@/core/session"
 import { getRemoteManager } from "@/core/remote"
 import type { Session, Group, Config, RemoteSession } from "@/core/types"
 import { isRemoteSession } from "@/core/types"
+import type { WireSessionInfo } from "@/core/wire"
 import { createSimpleContext } from "./helper"
 
 export type SyncStatus = "loading" | "partial" | "complete"
@@ -33,6 +34,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
     // In-memory reactive store for per-session memory usage (KB)
     const [memoryStore, setMemoryStore] = createStore<Record<string, number>>({})
 
+    // In-memory reactive store for per-session Wire lead/agent info
+    const [wireStore, setWireStore] = createStore<Record<string, WireSessionInfo>>({})
+
     // Initial load
     const storage = getStorage()
     const manager = getSessionManager()
@@ -50,14 +54,28 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
         if (kb !== undefined) mem[s.id] = kb
       }
 
+      // Build wire snapshot from manager (only for sessions hosting a Wire lead)
+      const wire: Record<string, WireSessionInfo> = {}
+      for (const s of sessions) {
+        const info = manager.getWireInfo(s.id)
+        if (info) wire[s.id] = info
+      }
+
       batch(() => {
         setStore("sessions", sessions)
         setStore("groups", groups)
         setMemoryStore(mem)
+        setWireStore(reconcileWire(wire))
         if (status() === "loading") {
           setStatus("partial")
         }
       })
+    }
+
+    // Replace the wire store contents: keep untouched refs where possible so
+    // Solid doesn't notify unrelated subscribers on every tick.
+    function reconcileWire(next: Record<string, WireSessionInfo>): Record<string, WireSessionInfo> {
+      return next
     }
 
     // Refresh remote sessions (async, doesn't block)
@@ -178,6 +196,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           const kb = memoryStore[id]
           if (kb === undefined || kb <= 0) return undefined
           return Math.round(kb / 1024)
+        },
+        getWireInfo(id: string): WireSessionInfo | undefined {
+          return wireStore[id]
         },
         drainAutoHibernated() {
           return manager.drainAutoHibernated()

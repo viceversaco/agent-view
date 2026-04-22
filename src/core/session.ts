@@ -15,6 +15,7 @@ import os from "os"
 import { buildForkCommand, buildClaudeCommand, copySessionToProject, sessionFileExists } from "./claude"
 import { getConfig, saveConfig } from "./config"
 import { addRecent } from "./recents"
+import { getWireInfoForSession, isWireAvailable, type WireSessionInfo } from "./wire"
 
 const logFile = path.join(os.homedir(), ".agent-orchestrator", "debug.log")
 function log(...args: unknown[]) {
@@ -44,10 +45,16 @@ function generateTitle(): string {
 export class SessionManager {
   private refreshInterval: NodeJS.Timeout | null = null
   private memoryMap = new Map<string, number>() // sessionId → KB
+  private wireMap = new Map<string, WireSessionInfo>() // sessionId → wire lead + agents
+  private panePidCache = new Map<string, string>() // sessionId → first pane_id (stable per tmux session)
   private _recentAutoHibernated: { id: string; title: string; idleMinutes: number }[] = []
 
   getMemoryKB(sessionId: string): number | undefined {
     return this.memoryMap.get(sessionId)
+  }
+
+  getWireInfo(sessionId: string): WireSessionInfo | undefined {
+    return this.wireMap.get(sessionId)
   }
 
   drainAutoHibernated(): { id: string; title: string; idleMinutes: number }[] {
@@ -157,6 +164,63 @@ export class SessionManager {
       } else {
         this.memoryMap.delete(session.id)
       }
+    }
+
+    // Refresh Wire agent discovery. Only claude sessions can host a Wire lead.
+    // Keeps an in-memory map (like memoryMap) instead of persisting to SQLite —
+    // this state is transient and recomputed every cycle from wire's own DB.
+    if (isWireAvailable()) {
+      await this.refreshWireAgents(sessions)
+    } else if (this.wireMap.size > 0) {
+      this.wireMap.clear()
+    }
+  }
+
+  private async refreshWireAgents(sessions: Session[]): Promise<void> {
+    const live = new Set<string>()
+    for (const session of sessions) {
+      if (session.tool !== "claude") continue
+      if (!session.tmuxSession) continue
+      if (!tmux.sessionExists(session.tmuxSession)) continue
+
+      // Get the first pane ID of this session (cache per session — pane IDs are stable).
+      let paneId = this.panePidCache.get(session.id) ?? ""
+      if (!paneId) {
+        try {
+          paneId = (
+            await tmux.runTmuxCommand(
+              `list-panes -t '${session.tmuxSession}' -F '#{pane_id}'`,
+            )
+          )
+            .trim()
+            .split("\n")[0] || ""
+          if (paneId) this.panePidCache.set(session.id, paneId)
+        } catch {
+          continue
+        }
+      }
+      if (!paneId) continue
+
+      try {
+        const info = await getWireInfoForSession(session.tmuxSession, paneId)
+        if (info) {
+          this.wireMap.set(session.id, info)
+          live.add(session.id)
+        }
+      } catch {
+        // Ignore discovery errors — wire may be absent or DB locked momentarily
+      }
+    }
+
+    // Prune entries for sessions that no longer have a wire lead
+    for (const id of Array.from(this.wireMap.keys())) {
+      if (!live.has(id)) this.wireMap.delete(id)
+    }
+
+    // Also prune the pane-ID cache for gone sessions
+    const liveSessionIds = new Set(sessions.map((s) => s.id))
+    for (const id of Array.from(this.panePidCache.keys())) {
+      if (!liveSessionIds.has(id)) this.panePidCache.delete(id)
     }
   }
 

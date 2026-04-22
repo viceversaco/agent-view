@@ -28,10 +28,22 @@ const HIBERNATE_OPTIONS = [
   { title: "4 hours", value: 240 },
 ]
 
+const WIRE_ENABLED_OPTIONS = [
+  { title: "Auto (enable if ~/.wire/v1.db exists)", value: "auto" as const },
+  { title: "Always on", value: "on" as const },
+  { title: "Off", value: "off" as const },
+]
+
 function formatHibernate(minutes: number): string {
   if (!minutes) return "Disabled"
   if (minutes < 60) return `${minutes}m`
   return `${minutes / 60}h`
+}
+
+function formatWireEnabled(enabled: boolean | undefined): string {
+  if (enabled === true) return "Always on"
+  if (enabled === false) return "Off"
+  return "Auto"
 }
 
 export function DialogSettings() {
@@ -64,6 +76,11 @@ export function DialogSettings() {
         value: "autoHibernate" as const,
         footer: formatHibernate(config.autoHibernateMinutes || 0),
       },
+      {
+        title: "Wire agent integration",
+        value: "wireEnabled" as const,
+        footer: formatWireEnabled(config.wire?.enabled),
+      },
     ]
 
     dialog.replace(() => (
@@ -77,6 +94,7 @@ export function DialogSettings() {
             case "theme": return showTheme()
             case "defaultGroup": return showDefaultGroup()
             case "autoHibernate": return showAutoHibernate()
+            case "wireEnabled": return showWireEnabled()
           }
         }}
       />
@@ -158,6 +176,27 @@ export function DialogSettings() {
         current={config.autoHibernateMinutes || 0}
         skipFilter
         onSelect={(opt) => updateConfig((c) => ({ ...c, autoHibernateMinutes: opt.value, autoHibernatePrompted: true }))}
+      />
+    ))
+  }
+
+  function showWireEnabled() {
+    const config = getConfig()
+    const current: "auto" | "on" | "off" =
+      config.wire?.enabled === true ? "on" : config.wire?.enabled === false ? "off" : "auto"
+    dialog.replace(() => (
+      <DialogSelect
+        title="Wire agent integration"
+        options={WIRE_ENABLED_OPTIONS}
+        current={current}
+        skipFilter
+        onSelect={(opt) => updateConfig((c) => {
+          const enabled = opt.value === "on" ? true : opt.value === "off" ? false : undefined
+          return {
+            ...c,
+            wire: { ...(c.wire || {}), enabled },
+          }
+        })}
       />
     ))
   }

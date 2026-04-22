@@ -171,7 +171,29 @@ export function Home() {
 
   const groupedItems = createMemo(() => {
     const groups = ensureDefaultGroup(sync.group.list())
-    return flattenGroupTree(allSessions(), groups)
+    const base = flattenGroupTree(allSessions(), groups)
+
+    // Interleave Wire agent rows beneath each session that hosts a Wire lead.
+    // Read-only in Phase B — no expand/collapse, no attach. Just visibility.
+    const result: typeof base = []
+    for (const item of base) {
+      result.push(item)
+      if (item.type === "session" && item.session) {
+        const info = sync.session.getWireInfo(item.session.id)
+        if (info && info.agents.length > 0) {
+          for (let i = 0; i < info.agents.length; i++) {
+            result.push({
+              type: "wireAgent",
+              wireAgent: info.agents[i],
+              parentSessionId: item.session.id,
+              groupPath: item.groupPath,
+              isLast: i === info.agents.length - 1,
+            })
+          }
+        }
+      }
+    }
+    return result
   })
 
   createEffect(() => {
@@ -964,6 +986,13 @@ export function Home() {
           </text>
         </Show>
 
+        {/* Wire agent count chip */}
+        <Show when={(sync.session.getWireInfo(props.session.id)?.agents.length ?? 0) > 0}>
+          <text fg={isSelected() ? theme.selectedListItemText : theme.info}>
+            {" [" + sync.session.getWireInfo(props.session.id)!.agents.length + " wire]"}
+          </text>
+        </Show>
+
         {/* Spacer */}
         <text flexGrow={1}> </text>
 
@@ -992,6 +1021,92 @@ export function Home() {
           </box>
         </Show>
 
+      </box>
+    )
+  }
+
+  function WireAgentItem(props: { agent: import("@/core/wire").WireAgent; index: number }) {
+    const isSelected = createMemo(() => props.index === selectedIndex())
+    const statusColor = createMemo(() => {
+      switch (props.agent.status) {
+        case "running": return theme.success
+        case "waiting": return theme.warning
+        case "error": return theme.error
+        default: return theme.textMuted
+      }
+    })
+    const statusIcon = createMemo(() => {
+      switch (props.agent.status) {
+        case "running": return "●"
+        case "waiting": return "◐"
+        case "error": return "✗"
+        default: return "○"
+      }
+    })
+
+    // Indent 4 so nested wire agents visually sit deeper than their parent session (indent 2)
+    const INDENT = 4
+
+    const detailLabel = createMemo(() => {
+      const parts: string[] = []
+      if (props.agent.agentDef) parts.push(props.agent.agentDef)
+      if (props.agent.model) {
+        parts.push(
+          props.agent.effort
+            ? `${props.agent.model}·${props.agent.effort}`
+            : props.agent.model,
+        )
+      }
+      return parts.join(" ")
+    })
+
+    return (
+      <box
+        flexDirection="row"
+        paddingLeft={1 + INDENT}
+        paddingRight={1}
+        height={1}
+        backgroundColor={isSelected() ? theme.primary : undefined}
+        onMouseOver={() => setSelectedIndex(props.index)}
+      >
+        {/* Status icon */}
+        <box width={2} flexShrink={0}>
+          <text fg={isSelected() ? theme.selectedListItemText : statusColor()}>
+            {statusIcon()}
+          </text>
+        </box>
+
+        {/* Agent name */}
+        <text
+          fg={isSelected() ? theme.selectedListItemText : theme.text}
+          attributes={isSelected() ? TextAttributes.BOLD : undefined}
+        >
+          {props.agent.name}
+        </text>
+
+        {/* Detail (agent-def · model·effort) */}
+        <Show when={detailLabel()}>
+          <text fg={isSelected() ? theme.selectedListItemText : theme.textMuted}>
+            {" " + detailLabel()}
+          </text>
+        </Show>
+
+        {/* Spacer */}
+        <text flexGrow={1}> </text>
+
+        {/* Unread badge */}
+        <Show when={props.agent.unread > 0}>
+          <text fg={isSelected() ? theme.selectedListItemText : theme.warning}>
+            {props.agent.unread}msg{" "}
+          </text>
+        </Show>
+
+        {/* Tokens */}
+        <Show when={props.agent.tokens > 0}>
+          <text fg={isSelected() ? theme.selectedListItemText : theme.textMuted}>
+            {Math.round(props.agent.tokens / 1000) + "k"}
+          </text>
+        </Show>
       </box>
     )
   }
@@ -1145,11 +1260,21 @@ export function Home() {
                   <Show
                     when={item.type === "group"}
                     fallback={
-                      <SessionItem
-                        session={item.session!}
-                        index={index()}
-                        indented={true}
-                      />
+                      <Show
+                        when={item.type === "session"}
+                        fallback={
+                          <WireAgentItem
+                            agent={item.wireAgent!}
+                            index={index()}
+                          />
+                        }
+                      >
+                        <SessionItem
+                          session={item.session!}
+                          index={index()}
+                          indented={true}
+                        />
+                      </Show>
                     }
                   >
                     <GroupHeader group={item.group!} index={index()} />

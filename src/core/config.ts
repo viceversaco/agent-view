@@ -20,6 +20,12 @@ export interface LastRemoteSession {
   projectPath: string
 }
 
+export interface WireConfig {
+  enabled?: boolean    // undefined = auto-detect (true if wire DB exists)
+  dbPath?: string      // default: ~/.wire/v1.db
+  runDir?: string      // default: ~/.wire/run
+}
+
 export interface AppConfig {
   defaultTool?: Tool
   theme?: string
@@ -30,6 +36,7 @@ export interface AppConfig {
   autoHibernateMinutes?: number   // 0 = disabled, default 0
   autoHibernatePrompted?: boolean // true = user has seen the prompt
   lastRemoteSession?: LastRemoteSession   // Last used remote session values
+  wire?: WireConfig               // Wire integration (agent-view shows nested wire agents)
 }
 
 const CONFIG_DIR = path.join(os.homedir(), ".agent-view")

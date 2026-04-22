@@ -74,6 +74,16 @@ function tmuxCmd(subcmd: string): string {
 }
 
 /**
+ * Public wrapper for running tmux subcommands on our isolated server.
+ * Exposed so modules outside tmux.ts (e.g. wire integration) can target
+ * the same server without duplicating the socket/config plumbing.
+ */
+export async function runTmuxCommand(subcmd: string): Promise<string> {
+  const { stdout } = await execAsync(tmuxCmd(subcmd))
+  return stdout
+}
+
+/**
  * Build tmux spawn arguments that target our isolated server
  */
 function tmuxSpawnArgs(...args: string[]): string[] {

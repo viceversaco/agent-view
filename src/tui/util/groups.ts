@@ -3,11 +3,14 @@
  */
 
 import type { Session, Group } from "@/core/types"
+import type { WireAgent } from "@/core/wire"
 
 export interface GroupedItem {
-  type: "group" | "session"
+  type: "group" | "session" | "wireAgent"
   group?: Group
   session?: Session
+  wireAgent?: WireAgent
+  parentSessionId?: string  // for wireAgent rows: the hosting session's id
   groupPath: string
   isLast: boolean
   groupIndex?: number  // 1-9 for hotkey jumps
