@@ -179,6 +179,9 @@ export function listAgentsForLead(leadId: string): WireAgent[] {
   if (!db) return []
 
   try {
+    // Exclude all terminal statuses so the sidebar only shows live agents.
+    // Wire writes 'dead' on wire_kill, and 'completed'/'failed' when the tmux
+    // window closes (either via our kill-window flow or external close).
     const rows = db
       .prepare(
         `SELECT name, status, agent_def, tmux_target, display_mode,
@@ -186,7 +189,7 @@ export function listAgentsForLead(leadId: string): WireAgent[] {
          FROM agents
          WHERE lead_id = ?
            AND name != 'lead'
-           AND status != 'dead'
+           AND status NOT IN ('dead', 'completed', 'failed')
          ORDER BY created_at ASC`,
       )
       .all(leadId) as AgentRow[]
