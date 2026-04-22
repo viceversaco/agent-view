@@ -13,7 +13,7 @@
  */
 
 import path from "path"
-import { mkdir, copyFile, chmod } from "fs/promises"
+import { mkdir, copyFile, chmod, rename, unlink } from "fs/promises"
 import { existsSync } from "fs"
 import solidPlugin from "@opentui/solid/bun-plugin"
 import { $ } from "bun"
@@ -66,13 +66,28 @@ if (exitCode !== 0) {
 }
 await chmod(tmpBin, 0o755)
 
-// Step 3: Copy to install location
+// Step 3: Move to install location via atomic rename.
+// rename() replaces the destination in a single syscall, which works even if
+// the current binary is running (the running process keeps its inode; the
+// path atomically points to the new file). copyFile would fail with ETXTBSY.
 if (!existsSync(path.dirname(INSTALL_BIN))) {
   await mkdir(path.dirname(INSTALL_BIN), { recursive: true })
 }
-await copyFile(tmpBin, INSTALL_BIN)
-await chmod(INSTALL_BIN, 0o755)
-await $`rm -f ${tmpBin}`
+await chmod(tmpBin, 0o755)
+try {
+  await rename(tmpBin, INSTALL_BIN)
+} catch (err: any) {
+  // rename across filesystems fails with EXDEV — fall back to copyFile+unlink
+  // (best-effort; still errors with ETXTBSY if the running binary is on the
+  // same filesystem and copyFile is needed).
+  if (err.code === "EXDEV") {
+    await copyFile(tmpBin, INSTALL_BIN)
+    await chmod(INSTALL_BIN, 0o755)
+    await unlink(tmpBin)
+  } else {
+    throw err
+  }
+}
 
 // Step 4: Re-sign on macOS (prevents "killed" due to invalid signature)
 if (process.platform === "darwin") {

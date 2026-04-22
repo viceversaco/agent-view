@@ -729,8 +729,8 @@ export async function getSessionsMemoryKB(sessionNames: string[]): Promise<Map<s
   return result
 }
 
-export function attachSessionSync(sessionName: string): void {
-  const { spawnSync } = require("child_process")
+export function attachSessionSync(sessionName: string, windowId?: string): void {
+  const { spawnSync, execSync } = require("child_process")
 
   try {
     fs.unlinkSync(COMMAND_PALETTE_SIGNAL)
@@ -741,6 +741,17 @@ export function attachSessionSync(sessionName: string): void {
     fs.unlinkSync(SESSION_LIST_SIGNAL)
   } catch {
     // Ignore if doesn't exist
+  }
+
+  // If a specific window was requested, select it so the attach lands there.
+  // Window IDs are unique across the tmux server (e.g. "@3") so we don't need
+  // to qualify with the session name.
+  if (windowId) {
+    try {
+      execSync(tmuxCmd(`select-window -t '${windowId}'`), { stdio: "ignore" })
+    } catch {
+      // If window doesn't exist, fall through and attach to session normally
+    }
   }
 
   // Exit alternate screen buffer (TUI uses this)

@@ -205,9 +205,20 @@ export function Home() {
 
   const selectedItem = createMemo(() => groupedItems()[selectedIndex()])
 
+  const selectedWireAgent = createMemo(() => {
+    const item = selectedItem()
+    if (item?.type !== "wireAgent" || !item.wireAgent || !item.parentSessionId) return undefined
+    const parent = allSessions().find((s) => s.id === item.parentSessionId)
+    if (!parent) return undefined
+    return { agent: item.wireAgent, parent }
+  })
+
   const selectedSession = createMemo(() => {
     const item = selectedItem()
-    return item?.type === "session" ? item.session : undefined
+    if (item?.type === "session") return item.session
+    // When a wire agent row is selected, surface the parent session for the
+    // preview header so the user still sees "which lead am I looking at".
+    return selectedWireAgent()?.parent
   })
 
   const selectedGroup = createMemo(() => {
@@ -221,15 +232,20 @@ export function Home() {
     setSelectedIndex
   )
 
-  // Fetch preview with debounce; keep showing previous content while loading
+  // Fetch preview with debounce; keep showing previous content while loading.
+  // When a wire agent row is selected, capture from the agent's tmux window
+  // (windowId, e.g. "@3") instead of the parent session — lets the user
+  // glance at agent activity without attaching.
   createEffect(() => {
-    const session = selectedSession()
+    const wireSel = selectedWireAgent()
+    const session = wireSel ? undefined : selectedSession()
+    const captureTarget = wireSel?.agent.windowId || session?.tmuxSession
 
     if (previewDebounceTimer) {
       clearTimeout(previewDebounceTimer)
     }
 
-    if (!session || !session.tmuxSession) {
+    if (!captureTarget) {
       setPreviewContent("")
       setPreviewLoading(false)
       return
@@ -252,7 +268,7 @@ export function Home() {
       if (previewFetchAbort) return
 
       try {
-        const content = await capturePane(session.tmuxSession, {
+        const content = await capturePane(captureTarget, {
           startLine: -200, // Last 200 lines
           join: true
         })
@@ -324,7 +340,7 @@ export function Home() {
     sync.refresh()
   }
 
-  function doAttach(session: Session) {
+  function doAttach(session: Session, windowId?: string) {
     previewFetchAbort = true
     renderer.suspend()
     let remoteSessionListRequested = false
@@ -333,7 +349,7 @@ export function Home() {
         // Attach to remote session via SSH - returns true if Ctrl+L was pressed
         remoteSessionListRequested = sync.remote.attach(session)
       } else {
-        attachSessionSync(session.tmuxSession)
+        attachSessionSync(session.tmuxSession, windowId)
       }
     } catch (err) {
       console.error("Attach error:", err)
@@ -442,6 +458,45 @@ export function Home() {
     }
 
     doAttach(session)
+  }
+
+  function handleAttachWireAgent(parent: Session, agent: import("@/core/wire").WireAgent) {
+    if (!agent.windowId) {
+      toast.show({
+        message: `No live tmux window for "${agent.name}" (headless agent)`,
+        variant: "info",
+        duration: 2500,
+      })
+      return
+    }
+    doAttach(parent, agent.windowId)
+  }
+
+  async function handleKillWireAgent(parent: Session, agent: import("@/core/wire").WireAgent) {
+    const { runTmuxCommand } = await import("@/core/tmux")
+    if (!agent.windowId) {
+      toast.show({
+        message: `No tmux window to kill for "${agent.name}" (headless — use wire_kill)`,
+        variant: "info",
+        duration: 2500,
+      })
+      return
+    }
+    try {
+      await runTmuxCommand(`kill-window -t '${agent.windowId}'`)
+      toast.show({
+        message: `Killed wire agent "${agent.name}"`,
+        variant: "info",
+        duration: 2000,
+      })
+      // Force a quick refresh so the row disappears promptly
+      sync.refresh()
+    } catch (err) {
+      toast.error(err as Error)
+    }
+    // Avoid unused-var lint on parent — we keep the parameter because future
+    // orphan handling may need it (e.g. to bump the parent session's preview).
+    void parent
   }
 
   async function handleDelete(session: Session) {
@@ -622,13 +677,16 @@ export function Home() {
       jumpToGroup(parseInt(evt.name, 10))
     }
 
-    // Right arrow: expand group (or attach to session)
+    // Right arrow: expand group (or attach to session or wire agent)
     if (evt.name === "right" || evt.name === "l") {
       const item = selectedItem()
       if (item?.type === "group" && item.group && !item.group.expanded) {
         sync.group.toggle(item.group.path)
       } else if (item?.type === "session" && item.session) {
         handleAttach(item.session)
+      } else if (item?.type === "wireAgent" && item.wireAgent) {
+        const sel = selectedWireAgent()
+        if (sel) handleAttachWireAgent(sel.parent, sel.agent)
       }
     }
 
@@ -648,17 +706,20 @@ export function Home() {
       }
     }
 
-    // Enter: attach to session OR toggle group expand/collapse
+    // Enter: attach to session, attach to wire agent window, OR toggle group expand/collapse
     if (evt.name === "return") {
       const item = selectedItem()
       if (item?.type === "session" && item.session) {
         handleAttach(item.session)
       } else if (item?.type === "group" && item.group) {
         sync.group.toggle(item.group.path)
+      } else if (item?.type === "wireAgent" && item.wireAgent) {
+        const sel = selectedWireAgent()
+        if (sel) handleAttachWireAgent(sel.parent, sel.agent)
       }
     }
 
-    // d to delete session OR group
+    // d to delete session, kill wire agent window, OR delete group
     if (evt.name === "d") {
       const item = selectedItem()
       if (item?.type === "session" && item.session) {
@@ -674,6 +735,26 @@ export function Home() {
               dialog.clear()
               if (opt.value === "delete") {
                 handleDelete(session)
+              }
+            }}
+          />
+        ))
+      } else if (item?.type === "wireAgent" && item.wireAgent) {
+        const sel = selectedWireAgent()
+        if (!sel) return
+        const agent = sel.agent
+        const parent = sel.parent
+        dialog.push(() => (
+          <DialogSelect
+            title={`Kill wire agent "${agent.name}"?`}
+            options={[
+              { title: "Kill", value: "kill" },
+              { title: "Cancel", value: "cancel" },
+            ]}
+            onSelect={(opt) => {
+              dialog.clear()
+              if (opt.value === "kill") {
+                handleKillWireAgent(parent, agent)
               }
             }}
           />
@@ -1067,6 +1148,11 @@ export function Home() {
         paddingRight={1}
         height={1}
         backgroundColor={isSelected() ? theme.primary : undefined}
+        onMouseUp={() => {
+          setSelectedIndex(props.index)
+          const sel = selectedWireAgent()
+          if (sel) handleAttachWireAgent(sel.parent, sel.agent)
+        }}
         onMouseOver={() => setSelectedIndex(props.index)}
       >
         {/* Status icon */}
