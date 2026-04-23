@@ -118,6 +118,7 @@ export interface Shortcut {
   description?: string            // Optional help text
   command?: string                // Custom command (when tool === "custom")
   keybind?: string                // e.g., "1", "2", "<leader>w", "ctrl+shift+1"
+  promptName?: boolean            // If true, prompt for session name on execute (name acts as default)
 }
 
 export interface Recent {

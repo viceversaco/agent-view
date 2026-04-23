@@ -53,7 +53,9 @@ declare module "solid-js" {
       onMouseUp?: (e: any) => void
       onMouseDown?: (e: any) => void
       onMouseOver?: () => void
-      onMouseMove?: () => void
+      onMouseMove?: (e: any) => void
+      onMouseDrag?: (e: any) => void
+      onMouseDragEnd?: (e: any) => void
     }
 
     interface TextProps {

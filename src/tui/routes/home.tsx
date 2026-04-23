@@ -18,11 +18,12 @@ import { DialogRename } from "@tui/component/dialog-rename"
 import { DialogGroup } from "@tui/component/dialog-group"
 import { DialogMove } from "@tui/component/dialog-move"
 import { DialogShortcuts } from "@tui/component/dialog-shortcuts"
+import { DialogShortcutName } from "@tui/component/dialog-shortcut-name"
 import { DialogRecents } from "@tui/component/dialog-recents"
 import { DialogSettings } from "@tui/component/dialog-settings"
 import { DialogNewRemote } from "@tui/component/dialog-new-remote"
 import { DialogHelp } from "@tui/component/dialog-help"
-import { getShortcuts } from "@/core/config"
+import { getShortcuts, getConfig, saveSidebarWidth } from "@/core/config"
 import { executeShortcut, getShortcutGroupPath } from "@/core/shortcut"
 import { useKeybind } from "@tui/context/keybind"
 import { useKV } from "@tui/context/kv"
@@ -69,6 +70,14 @@ const LOGO = `
 `.trim()
 
 const SMALL_LOGO = `◆ AGENT VIEW`
+
+// Format a context-window token count: <1k shows raw number, ≥1k shows "12k" / "145k",
+// ≥1M shows "1.2M". Mirrors wire's fmtTokens / Claude Code's own token display.
+function formatTokens(tokens: number): string {
+  if (tokens < 1000) return String(tokens)
+  if (tokens < 1_000_000) return `${Math.round(tokens / 1000)}k`
+  return `${(tokens / 1_000_000).toFixed(1)}M`
+}
 
 function stripAnsi(str: string): string {
   return str.replace(/\x1B\[[0-9;]*[a-zA-Z]/g, "")
@@ -137,19 +146,52 @@ export function Home() {
     return maxLen
   })
 
+  // User-controlled sidebar width override (mouse drag / keyboard). null = auto-size.
+  const [sidebarOverride, setSidebarOverride] = createSignal<number | null>(getConfig().sidebarWidth ?? null)
+
+  let sidebarPersistTimer: ReturnType<typeof setTimeout> | undefined
+  function persistSidebarWidth(width: number | null) {
+    if (sidebarPersistTimer) clearTimeout(sidebarPersistTimer)
+    sidebarPersistTimer = setTimeout(() => {
+      saveSidebarWidth(width).catch(() => {})
+    }, 300)
+  }
+  onCleanup(() => {
+    if (sidebarPersistTimer) clearTimeout(sidebarPersistTimer)
+  })
+
   const leftWidth = createMemo(() => {
     if (!useDualColumn()) return dimensions().width
 
-    // Fixed elements: padding(2) + indent(2) + status(2) + memory(6) = 12
+    const maxAllowed = Math.floor(dimensions().width * LEFT_PANEL_MAX_RATIO)
+    const minForPreview = dimensions().width - RIGHT_PANEL_MIN_WIDTH - 1
+    const upperBound = Math.min(maxAllowed, minForPreview)
+
+    const override = sidebarOverride()
+    if (override !== null) {
+      return Math.max(LEFT_PANEL_MIN_WIDTH, Math.min(override, upperBound))
+    }
+
+    // Auto-size: fixed elements padding(2) + indent(2) + status(2) + tokens(6) = 12
     const fixedWidth = 12
     const neededWidth = longestTitleLen() + fixedWidth
 
+    return Math.max(LEFT_PANEL_MIN_WIDTH, Math.min(neededWidth, upperBound))
+  })
+
+  function resizeSidebarBy(delta: number) {
+    const current = leftWidth()
     const maxAllowed = Math.floor(dimensions().width * LEFT_PANEL_MAX_RATIO)
     const minForPreview = dimensions().width - RIGHT_PANEL_MIN_WIDTH - 1
+    const next = Math.max(LEFT_PANEL_MIN_WIDTH, Math.min(current + delta, maxAllowed, minForPreview))
+    setSidebarOverride(next)
+    persistSidebarWidth(next)
+  }
 
-    // Clamp: at least LEFT_PANEL_MIN_WIDTH, at most maxAllowed or what leaves room for preview
-    return Math.max(LEFT_PANEL_MIN_WIDTH, Math.min(neededWidth, maxAllowed, minForPreview))
-  })
+  function resetSidebar() {
+    setSidebarOverride(null)
+    persistSidebarWidth(null)
+  }
 
   const rightWidth = createMemo(() => {
     if (!useDualColumn()) return 0
@@ -576,8 +618,12 @@ export function Home() {
   }
 
   async function handleShortcut(shortcut: ReturnType<typeof getShortcuts>[0]) {
+    if (shortcut.promptName) {
+      dialog.push(() => <DialogShortcutName shortcut={shortcut} />)
+      return
+    }
     try {
-      const session = await executeShortcut({ shortcut })
+      await executeShortcut({ shortcut })
       const groupPath = getShortcutGroupPath(shortcut)
       toast.show({
         message: `Created '${shortcut.name}' in ${groupPath} group`,
@@ -909,6 +955,20 @@ export function Home() {
       return
     }
 
+    // Sidebar resize: < / > nudge, = reset to auto
+    if (evt.name === "<") {
+      resizeSidebarBy(-5)
+      return
+    }
+    if (evt.name === ">") {
+      resizeSidebarBy(5)
+      return
+    }
+    if (evt.name === "=") {
+      resetSidebar()
+      return
+    }
+
     // ? to open help dialog
     if (evt.name === "?") {
       dialog.push(() => <DialogHelp />)
@@ -1085,13 +1145,13 @@ export function Home() {
           <text> </text>
         </Show>
 
-        {/* Memory or hibernation indicator */}
+        {/* Token count or hibernation indicator */}
         <Show when={props.session.status === "hibernated"} fallback={
-          <Show when={sync.session.getMemoryMB(props.session.id)}>
-            {(mb: () => number) => (
+          <Show when={sync.session.getTokens(props.session.id)}>
+            {(tokens: () => number) => (
               <box flexShrink={0}>
                 <text fg={isSelected() ? theme.selectedListItemText : theme.textMuted}>
-                  {" " + (mb() >= 1024 ? `${(mb() / 1024).toFixed(1)}G` : `${mb()}M`)}
+                  {" " + formatTokens(tokens())}
                 </text>
               </box>
             )}
@@ -1370,9 +1430,21 @@ export function Home() {
             </scrollbox>
           </box>
 
-          {/* Separator */}
+          {/* Separator (draggable to resize sidebar; press = to reset to auto-size) */}
           <Show when={useDualColumn()}>
-            <box width={1} backgroundColor={theme.border}>
+            <box
+              width={1}
+              backgroundColor={theme.border}
+              onMouseDrag={(e: any) => {
+                if (typeof e?.x === "number") {
+                  const maxAllowed = Math.floor(dimensions().width * LEFT_PANEL_MAX_RATIO)
+                  const minForPreview = dimensions().width - RIGHT_PANEL_MIN_WIDTH - 1
+                  const next = Math.max(LEFT_PANEL_MIN_WIDTH, Math.min(e.x, maxAllowed, minForPreview))
+                  setSidebarOverride(next)
+                }
+              }}
+              onMouseDragEnd={() => persistSidebarWidth(sidebarOverride())}
+            >
               <text fg={theme.border}>│</text>
             </box>
           </Show>

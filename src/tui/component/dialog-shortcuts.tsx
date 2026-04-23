@@ -14,6 +14,7 @@ import { DialogFooter } from "@tui/ui/dialog-footer"
 import { getShortcuts } from "@/core/config"
 import { executeShortcut, getShortcutGroupPath } from "@/core/shortcut"
 import { createListNavigation } from "@tui/util/navigation"
+import { DialogShortcutName } from "@tui/component/dialog-shortcut-name"
 import type { Shortcut } from "@/core/types"
 
 // Tool icons for display
@@ -66,11 +67,18 @@ export function DialogShortcuts() {
 
   async function handleExecute(shortcut: Shortcut) {
     if (executing()) return
+
+    // If the shortcut opts into a name prompt, push the name dialog instead.
+    if (shortcut.promptName) {
+      dialog.push(() => <DialogShortcutName shortcut={shortcut} />)
+      return
+    }
+
     setExecuting(true)
     setStatusMessage(`Creating ${shortcut.name}...`)
 
     try {
-      const session = await executeShortcut({ shortcut })
+      await executeShortcut({ shortcut })
 
       const groupPath = getShortcutGroupPath(shortcut)
       toast.show({
@@ -214,6 +222,13 @@ export function DialogShortcuts() {
                 >
                   {shortcut.name}
                 </text>
+
+                {/* Prompt-name indicator */}
+                <Show when={shortcut.promptName}>
+                  <text fg={isSelected() ? theme.selectedListItemText : theme.textMuted}>
+                    {"\u270E"}
+                  </text>
+                </Show>
 
                 {/* Spacer */}
                 <text flexGrow={1}> </text>

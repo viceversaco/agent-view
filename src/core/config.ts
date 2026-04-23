@@ -37,6 +37,15 @@ export interface AppConfig {
   autoHibernatePrompted?: boolean // true = user has seen the prompt
   lastRemoteSession?: LastRemoteSession   // Last used remote session values
   wire?: WireConfig               // Wire integration (agent-view shows nested wire agents)
+  sidebarWidth?: number | null    // Override auto-sized left panel width in dual-column mode; null/undefined = auto
+}
+
+/**
+ * Persist the sidebar width to config. Pass null to clear the override (return to auto-size).
+ */
+export async function saveSidebarWidth(width: number | null): Promise<void> {
+  const config = await loadConfig()
+  await saveConfig({ ...config, sidebarWidth: width })
 }
 
 const CONFIG_DIR = path.join(os.homedir(), ".agent-view")

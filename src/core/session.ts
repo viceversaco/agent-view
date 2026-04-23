@@ -16,6 +16,7 @@ import { buildForkCommand, buildClaudeCommand, copySessionToProject, sessionFile
 import { getConfig, saveConfig } from "./config"
 import { addRecent } from "./recents"
 import { getWireInfoForSession, isWireAvailable, type WireSessionInfo } from "./wire"
+import { getSessionContextTokens } from "./tokens"
 
 const logFile = path.join(os.homedir(), ".agent-orchestrator", "debug.log")
 function log(...args: unknown[]) {
@@ -36,7 +37,7 @@ const NOUNS = [
   "pike", "rook", "toad", "vole", "wren", "yak", "bass", "crab"
 ]
 
-function generateTitle(): string {
+export function generateTitle(): string {
   const adj = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)]
   const noun = NOUNS[Math.floor(Math.random() * NOUNS.length)]
   return `${adj}-${noun}`
@@ -45,12 +46,17 @@ function generateTitle(): string {
 export class SessionManager {
   private refreshInterval: NodeJS.Timeout | null = null
   private memoryMap = new Map<string, number>() // sessionId → KB
+  private tokensMap = new Map<string, number>() // sessionId → context-window tokens (claude only)
   private wireMap = new Map<string, WireSessionInfo>() // sessionId → wire lead + agents
   private panePidCache = new Map<string, string>() // sessionId → first pane_id (stable per tmux session)
   private _recentAutoHibernated: { id: string; title: string; idleMinutes: number }[] = []
 
   getMemoryKB(sessionId: string): number | undefined {
     return this.memoryMap.get(sessionId)
+  }
+
+  getTokens(sessionId: string): number | undefined {
+    return this.tokensMap.get(sessionId)
   }
 
   getWireInfo(sessionId: string): WireSessionInfo | undefined {
@@ -163,6 +169,25 @@ export class SessionManager {
         this.memoryMap.set(session.id, memMap.get(session.tmuxSession)!)
       } else {
         this.memoryMap.delete(session.id)
+      }
+    }
+
+    // Collect token counts for claude sessions (parses transcript JSONL; cached by mtime)
+    for (const session of sessions) {
+      if (session.tool !== "claude") {
+        this.tokensMap.delete(session.id)
+        continue
+      }
+      const claudeSessionId = session.toolData?.claudeSessionId
+      if (typeof claudeSessionId !== "string") {
+        this.tokensMap.delete(session.id)
+        continue
+      }
+      const tokens = getSessionContextTokens(session.projectPath, claudeSessionId)
+      if (tokens !== undefined) {
+        this.tokensMap.set(session.id, tokens)
+      } else {
+        this.tokensMap.delete(session.id)
       }
     }
 

@@ -34,6 +34,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
     // In-memory reactive store for per-session memory usage (KB)
     const [memoryStore, setMemoryStore] = createStore<Record<string, number>>({})
 
+    // In-memory reactive store for per-session context-window tokens (claude only)
+    const [tokensStore, setTokensStore] = createStore<Record<string, number>>({})
+
     // In-memory reactive store for per-session Wire lead/agent info
     const [wireStore, setWireStore] = createStore<Record<string, WireSessionInfo>>({})
 
@@ -49,9 +52,12 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
 
       // Build memory snapshot from manager
       const mem: Record<string, number> = {}
+      const tok: Record<string, number> = {}
       for (const s of sessions) {
         const kb = manager.getMemoryKB(s.id)
         if (kb !== undefined) mem[s.id] = kb
+        const tokens = manager.getTokens(s.id)
+        if (tokens !== undefined) tok[s.id] = tokens
       }
 
       // Build wire snapshot from manager (only for sessions hosting a Wire lead)
@@ -65,6 +71,7 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
         setStore("sessions", sessions)
         setStore("groups", groups)
         setMemoryStore(mem)
+        setTokensStore(tok)
         setWireStore(reconcileWire(wire))
         if (status() === "loading") {
           setStatus("partial")
@@ -196,6 +203,10 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           const kb = memoryStore[id]
           if (kb === undefined || kb <= 0) return undefined
           return Math.round(kb / 1024)
+        },
+        getTokens(id: string): number | undefined {
+          const t = tokensStore[id]
+          return t !== undefined && t > 0 ? t : undefined
         },
         getWireInfo(id: string): WireSessionInfo | undefined {
           return wireStore[id]

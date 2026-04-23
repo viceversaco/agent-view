@@ -44,20 +44,23 @@ function ensureGroup(groupPath: string): void {
 
 export interface ExecuteShortcutOptions {
   shortcut: Shortcut
+  nameOverride?: string
 }
 
 /**
  * Execute a shortcut by creating a session with its configuration
  */
 export async function executeShortcut(options: ExecuteShortcutOptions): Promise<Session> {
-  const { shortcut } = options
+  const { shortcut, nameOverride } = options
   const manager = getSessionManager()
 
   const groupPath = sanitizeGroupPath(shortcut.groupPath)
   ensureGroup(shortcut.groupPath)
 
+  const title = nameOverride?.trim() || shortcut.name
+
   const createOptions: SessionCreateOptions = {
-    title: shortcut.name,
+    title,
     projectPath: shortcut.projectPath,
     groupPath,
     tool: shortcut.tool,
