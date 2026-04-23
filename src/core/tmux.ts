@@ -150,12 +150,16 @@ export async function refreshSessionCache(): Promise<void> {
 }
 
 /**
- * Check if session exists (from cache)
+ * Check if session exists (from cache).
+ *
+ * The cache is populated by explicit `refreshSessionCache()` calls. Callers
+ * are expected to refresh before querying. We intentionally do NOT enforce a
+ * staleness check here: the refresh loop's body can exceed the 2s TTL while
+ * running `capturePane` against many sessions, which previously caused later
+ * sessions in the same loop iteration to wrongly appear dead.
  */
 export function sessionExists(name: string): boolean {
-  if (Date.now() - sessionCache.timestamp > CACHE_TTL) {
-    return false // Cache stale, caller should refresh
-  }
+  if (sessionCache.timestamp === 0) return false // Never populated
   return sessionCache.data.has(name)
 }
 
@@ -226,16 +230,17 @@ export async function createSession(options: {
   await execAsync(tmuxCmd(`send-keys -t "${options.name}" "unset CLAUDECODE" Enter`))
 
   if (options.command) {
-    let cmdToSend = options.command
-
-    // IMPORTANT: Commands containing bash-specific syntax (like `session_id=$(...)`)
-    // must be wrapped in `bash -c` for fish shell compatibility.
-    // Fish uses different syntax: `set var (...)` instead of `var=$(...)`.
-    if (options.command.includes("$(") || options.command.includes("session_id=")) {
-      // Escape single quotes in the command for bash -c wrapper
-      const escapedCmd = options.command.replace(/'/g, "'\"'\"'")
-      cmdToSend = `bash -c '${escapedCmd}'`
-    }
+    // Wrap the command in `exec bash -ic '...'`:
+    //   * -i makes bash interactive, which causes .bashrc to be sourced and
+    //     user aliases / functions to expand (e.g.
+    //     `alias claude='claude --channels server:wire'`). A plain `exec
+    //     claude` skips alias expansion because exec is the first word.
+    //   * exec replaces the pane's shell with bash -ic so the pane dies
+    //     when the command exits (ctrl+c out of claude, etc), letting
+    //     agent-view detect it for hibernate/stopped. Also handles any
+    //     bash-specific syntax in the command uniformly.
+    const escapedCmd = options.command.replace(/'/g, "'\"'\"'")
+    const cmdToSend = `exec bash -ic '${escapedCmd}'`
 
     await sendKeys(options.name, cmdToSend)
     await execAsync(tmuxCmd(`send-keys -t "${options.name}" Enter`))

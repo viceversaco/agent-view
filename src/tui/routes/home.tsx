@@ -547,6 +547,7 @@ export function Home() {
       dialog.replace(() => (
         <DialogSelect
           title={`Delete "${session.title}" on @${session.remoteName}?`}
+          hideInput
           options={[
             { title: "Delete", value: "delete" },
             { title: "Cancel", value: "cancel" },
@@ -571,6 +572,7 @@ export function Home() {
       dialog.replace(() => (
         <DialogSelect
           title={`Delete "${session.title}"?`}
+          hideInput
           options={[
             { title: "Delete session and worktree", value: "delete-worktree" },
             { title: "Delete session only", value: "delete-session" },
@@ -773,6 +775,7 @@ export function Home() {
         dialog.push(() => (
           <DialogSelect
             title={`Delete "${session.title}"?`}
+            hideInput
             options={[
               { title: "Delete", value: "delete" },
               { title: "Cancel", value: "cancel" },
@@ -793,6 +796,7 @@ export function Home() {
         dialog.push(() => (
           <DialogSelect
             title={`Kill wire agent "${agent.name}"?`}
+            hideInput
             options={[
               { title: "Kill", value: "kill" },
               { title: "Cancel", value: "cancel" },
@@ -817,6 +821,7 @@ export function Home() {
         dialog.push(() => (
           <DialogSelect
             title={`Restart "${session.title}"?`}
+            hideInput
             options={[
               { title: "Restart", value: "restart" },
               { title: "Cancel", value: "cancel" },

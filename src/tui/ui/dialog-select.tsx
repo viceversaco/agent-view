@@ -33,6 +33,9 @@ export interface DialogSelectProps<T> {
   onFilter?: (query: string) => void
   onSelect?: (option: DialogSelectOption<T>) => void
   skipFilter?: boolean
+  // Hide the search/filter input entirely. Use for simple yes/no confirmations
+  // where filtering has no value. Implies skipFilter.
+  hideInput?: boolean
   current?: T
   keybinds?: {
     key: string
@@ -59,7 +62,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
 
   // Filter options
   const filtered = createMemo(() => {
-    if (props.skipFilter) {
+    if (props.skipFilter || props.hideInput) {
       return props.options.filter((x) => x.disabled !== true)
     }
 
@@ -210,27 +213,29 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
             esc
           </text>
         </box>
-        <box paddingTop={1}>
-          <input
-            onInput={(e) => {
-              batch(() => {
-                setStore("filter", e)
-                props.onFilter?.(e)
-              })
-            }}
-            focusedBackgroundColor={theme.backgroundPanel}
-            cursorColor={theme.primary}
-            focusedTextColor={theme.textMuted}
-            ref={(r) => {
-              inputRef = r
-              setTimeout(() => {
-                if (!inputRef || inputRef.isDestroyed) return
-                inputRef.focus()
-              }, 1)
-            }}
-            placeholder={props.placeholder ?? "Search"}
-          />
-        </box>
+        <Show when={!props.hideInput}>
+          <box paddingTop={1}>
+            <input
+              onInput={(e) => {
+                batch(() => {
+                  setStore("filter", e)
+                  props.onFilter?.(e)
+                })
+              }}
+              focusedBackgroundColor={theme.backgroundPanel}
+              cursorColor={theme.primary}
+              focusedTextColor={theme.textMuted}
+              ref={(r) => {
+                inputRef = r
+                setTimeout(() => {
+                  if (!inputRef || inputRef.isDestroyed) return
+                  inputRef.focus()
+                }, 1)
+              }}
+              placeholder={props.placeholder ?? "Search"}
+            />
+          </box>
+        </Show>
       </box>
       <Show
         when={grouped().length > 0}

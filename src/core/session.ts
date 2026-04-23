@@ -101,8 +101,26 @@ export class SessionManager {
 
       const exists = tmux.sessionExists(session.tmuxSession)
       if (!exists) {
-        // Session was killed externally
-        storage.writeStatus(session.id, "stopped", session.tool)
+        // Tmux session is gone. Only auto-hibernate sessions that were just
+        // active (e.g. user ctrl+c'd out of claude) — leave already-stopped
+        // sessions alone so their status doesn't get silently promoted.
+        const wasLive = session.status === "running"
+          || session.status === "waiting"
+          || session.status === "idle"
+          || session.status === "error"
+
+        if (!wasLive) continue // Already stopped/hibernated — nothing to do
+
+        const claudeSessionId = session.toolData?.claudeSessionId
+        if (
+          session.tool === "claude"
+          && typeof claudeSessionId === "string"
+          && sessionFileExists(session.projectPath, claudeSessionId)
+        ) {
+          storage.writeStatus(session.id, "hibernated", session.tool)
+        } else {
+          storage.writeStatus(session.id, "stopped", session.tool)
+        }
         continue
       }
 
