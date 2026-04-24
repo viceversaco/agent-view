@@ -19,6 +19,7 @@ export type CLICommand =
   | { type: "hibernate"; id: string }
   | { type: "wake"; id: string }
   | { type: "auto-hibernate"; minutes?: number }
+  | { type: "picker" }
 
 export interface NewOptions {
   path: string
@@ -62,6 +63,10 @@ export function parseArgs(argv: string[]): CLICommand {
 
   if (getFlag(args, "--version") || getFlag(args, "-v")) {
     return { type: "version" }
+  }
+
+  if (getFlag(args, "--picker")) {
+    return { type: "picker" }
   }
 
   if (getFlag(args, "--new") || getFlag(args, "-n")) {

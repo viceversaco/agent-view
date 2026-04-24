@@ -36,6 +36,10 @@ export interface DialogSelectProps<T> {
   // Hide the search/filter input entirely. Use for simple yes/no confirmations
   // where filtering has no value. Implies skipFilter.
   hideInput?: boolean
+  // Use most of the terminal height for the list (for picker-style usage where
+  // DialogSelect is the only thing on screen). Default caps at termHeight/2 - 6
+  // because the standard dialog overlay centers content.
+  fillHeight?: boolean
   current?: T
   keybinds?: {
     key: string
@@ -116,7 +120,12 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     }, 0)
     return flat().length + headers
   })
-  const height = createMemo(() => Math.min(rows(), Math.floor(dimensions().height / 2) - 6))
+  const height = createMemo(() => {
+    const budget = props.fillHeight
+      ? dimensions().height - 6
+      : Math.floor(dimensions().height / 2) - 6
+    return Math.min(rows(), budget)
+  })
 
   const selected = createMemo(() => flat()[store.selected])
 

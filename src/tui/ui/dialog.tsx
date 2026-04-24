@@ -124,7 +124,7 @@ export interface DialogContext {
 
 const ctx = createContext<DialogContext>()
 
-export function DialogProvider(props: ParentProps) {
+export function DialogProvider(props: ParentProps<{ noOverlay?: boolean }>) {
   const [state, setState] = createStore<DialogState>({
     stack: [],
     size: "medium"
@@ -222,9 +222,13 @@ export function DialogProvider(props: ParentProps) {
     <ctx.Provider value={value}>
       {props.children}
       {state.stack.length > 0 && (
-        <Dialog onClose={() => value.clear()} size={state.size}>
-          {state.stack.at(-1)!.element()}
-        </Dialog>
+        props.noOverlay
+          ? state.stack.at(-1)!.element()
+          : (
+            <Dialog onClose={() => value.clear()} size={state.size}>
+              {state.stack.at(-1)!.element()}
+            </Dialog>
+          )
       )}
     </ctx.Provider>
   )

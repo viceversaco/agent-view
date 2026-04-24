@@ -61,6 +61,11 @@ async function launchTUI(mode: "light" | "dark"): Promise<void> {
   })
 }
 
+async function launchPicker(): Promise<void> {
+  const { picker } = await import("./tui/picker")
+  await picker()
+}
+
 async function main() {
   const command = parseArgs(process.argv)
 
@@ -79,6 +84,16 @@ async function main() {
       await launchTUI(command.mode)
     } catch (error) {
       console.error("Fatal error:", error)
+      process.exit(1)
+    }
+    return
+  }
+
+  if (command.type === "picker") {
+    try {
+      await launchPicker()
+    } catch (error) {
+      console.error("Picker error:", error)
       process.exit(1)
     }
     return

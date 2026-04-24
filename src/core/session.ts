@@ -12,7 +12,7 @@ import { randomUUID } from "crypto"
 import path from "path"
 import fs from "fs"
 import os from "os"
-import { buildForkCommand, buildClaudeCommand, copySessionToProject, sessionFileExists } from "./claude"
+import { buildForkCommand, buildClaudeCommand, copySessionToProject, sessionFileExists, getClaudeSessionID } from "./claude"
 import { getConfig, saveConfig } from "./config"
 import { addRecent } from "./recents"
 import { getWireInfoForSession, isWireAvailable, type WireSessionInfo } from "./wire"
@@ -89,6 +89,8 @@ export class SessionManager {
 
     const storage = getStorage()
     const sessions = storage.loadSessions()
+
+    this.backfillClaudeSessionIds(sessions)
 
     const config = getConfig()
     const autoHibernateMs = (config.autoHibernateMinutes || 0) * 60 * 1000
@@ -264,6 +266,45 @@ export class SessionManager {
     const liveSessionIds = new Set(sessions.map((s) => s.id))
     for (const id of Array.from(this.panePidCache.keys())) {
       if (!liveSessionIds.has(id)) this.panePidCache.delete(id)
+    }
+  }
+
+  /**
+   * Backfill claudeSessionId for live claude sessions that are missing one.
+   *
+   * This handles the "resume via Claude's own picker" case: agent-view launches
+   * `claude --resume` with no UUID, the user picks a session inside Claude's UI,
+   * and we need to discover which UUID was chosen by scanning the transcripts
+   * directory (most recent mtime wins). Skips UUIDs already claimed by another
+   * agent-view session so two sessions in the same cwd don't fight over one
+   * transcript. Mutates sessions in-place so callers on the same tick see the
+   * backfilled ID immediately.
+   */
+  private backfillClaudeSessionIds(sessions: Session[]): void {
+    const storage = getStorage()
+
+    const claimed = new Set<string>()
+    for (const s of sessions) {
+      const id = s.toolData?.claudeSessionId
+      if (typeof id === "string") claimed.add(id)
+    }
+
+    for (const session of sessions) {
+      if (session.tool !== "claude") continue
+      if (session.toolData?.claudeSessionId) continue
+      if (!session.tmuxSession) continue
+      if (!tmux.sessionExists(session.tmuxSession)) continue
+
+      const discovered = getClaudeSessionID(session.projectPath)
+      if (!discovered) continue
+      if (claimed.has(discovered)) continue
+      if (!sessionFileExists(session.projectPath, discovered)) continue
+
+      const newToolData = { ...(session.toolData || {}), claudeSessionId: discovered }
+      session.toolData = newToolData
+      storage.saveSession(session)
+      claimed.add(discovered)
+      log("Backfilled claudeSessionId for session:", session.id, "->", discovered)
     }
   }
 
@@ -691,7 +732,21 @@ export class SessionManager {
 
     if (!session) return
 
-    if (session.tool !== "claude" || !session.toolData?.claudeSessionId) {
+    if (session.tool !== "claude") {
+      throw new Error("Only Claude sessions with a session ID can be hibernated")
+    }
+
+    let claudeSessionId = session.toolData?.claudeSessionId as string | undefined
+    if (!claudeSessionId) {
+      const discovered = getClaudeSessionID(session.projectPath)
+      if (discovered && sessionFileExists(session.projectPath, discovered)) {
+        const newToolData = { ...(session.toolData || {}), claudeSessionId: discovered }
+        storage.saveSession({ ...session, toolData: newToolData })
+        claudeSessionId = discovered
+      }
+    }
+
+    if (!claudeSessionId) {
       throw new Error("Only Claude sessions with a session ID can be hibernated")
     }
 

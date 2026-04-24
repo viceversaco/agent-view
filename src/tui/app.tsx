@@ -19,16 +19,15 @@ function log(...args: unknown[]) {
 }
 import { Switch, Match, createEffect, ErrorBoundary, Show, onMount, createSignal } from "solid-js"
 import { RouteProvider, useRoute } from "@tui/context/route"
-import { SyncProvider, useSync } from "@tui/context/sync"
+import { SyncProvider } from "@tui/context/sync"
 import { ThemeProvider, useTheme } from "@tui/context/theme"
-import { KeybindProvider, useKeybind } from "@tui/context/keybind"
+import { KeybindProvider } from "@tui/context/keybind"
 import { KVProvider, useKV } from "@tui/context/kv"
 import { ConfigProvider } from "@tui/context/config"
 import { loadConfig } from "@/core/config"
 import { DialogProvider, useDialog } from "@tui/ui/dialog"
 import { ToastProvider, useToast } from "@tui/ui/toast"
 import { CommandProvider, useCommandDialog } from "@tui/component/dialog-command"
-import { DialogSessions } from "@tui/component/dialog-sessions"
 import { DialogNew } from "@tui/component/dialog-new"
 import { DialogNewRemote } from "@tui/component/dialog-new-remote"
 import { DialogNewWizard } from "@tui/component/dialog-new-wizard"
@@ -133,9 +132,7 @@ function App(props: { onExit: () => Promise<void>; onRendererReady: (r: CliRende
   const { theme } = useTheme()
   const dialog = useDialog()
   const command = useCommandDialog()
-  const sync = useSync()
   const toast = useToast()
-  const keybind = useKeybind()
   const renderer = useRenderer()
 
   log("App initialized, route:", route.data.type, "dimensions:", dimensions().width, "x", dimensions().height)
@@ -180,16 +177,6 @@ function App(props: { onExit: () => Promise<void>; onRendererReady: (r: CliRende
   // Register global commands
   onMount(() => {
     command.register(() => [
-      {
-        title: "Switch session",
-        value: "session.list",
-        category: "Session",
-        keybind: "Ctrl+L",
-        suggested: sync.data.sessions.length > 0,
-        onSelect: () => {
-          dialog.replace(() => <DialogSessions />)
-        }
-      },
       {
         title: "New session",
         value: "session.new",
@@ -246,11 +233,6 @@ function App(props: { onExit: () => Promise<void>; onRendererReady: (r: CliRende
       dialog.replace(() => <DialogNewRemote />)
     }
 
-    if (evt.name === "l" && evt.ctrl) {
-      evt.preventDefault()
-      log("Opening sessions dialog from App")
-      dialog.replace(() => <DialogSessions />)
-    }
 
     if (evt.name === "u") {
       const info = updateInfo()

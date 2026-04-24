@@ -21,7 +21,7 @@ import * as path from "path"
 import * as os from "os"
 import { Database } from "bun:sqlite"
 import { getConfig } from "./config"
-import { runTmuxCommand } from "./tmux"
+import { runTmuxCommand, capturePane, parseToolStatus } from "./tmux"
 
 // ---------------------------------------------------------------------------
 // Types
@@ -179,9 +179,12 @@ export function listAgentsForLead(leadId: string): WireAgent[] {
   if (!db) return []
 
   try {
-    // Exclude all terminal statuses so the sidebar only shows live agents.
-    // Wire writes 'dead' on wire_kill, and 'completed'/'failed' when the tmux
-    // window closes (either via our kill-window flow or external close).
+    // Wire's own agents.status is unreliable as a liveness signal — the
+    // heartbeat check in wire/src/db.ts marks agents 'dead' whenever the
+    // runner/launcher process exits, even if the claude child is still alive
+    // inside its tmux window. We return ALL non-lead agents and let the caller
+    // decide liveness: presence of a wire-* tmux window (tmux agents) or
+    // a non-terminal wire status (headless agents).
     const rows = db
       .prepare(
         `SELECT name, status, agent_def, tmux_target, display_mode,
@@ -189,7 +192,6 @@ export function listAgentsForLead(leadId: string): WireAgent[] {
          FROM agents
          WHERE lead_id = ?
            AND name != 'lead'
-           AND status NOT IN ('dead', 'completed', 'failed')
          ORDER BY created_at ASC`,
       )
       .all(leadId) as AgentRow[]
@@ -293,20 +295,63 @@ export async function getWireInfoForSession(
   const lead = discoverLeadForPane(firstPaneId)
   if (!lead) return null
 
-  const agents = listAgentsForLead(lead.leadId)
-  if (!agents.length) return { lead, agents: [] }
-
-  // Cross-reference DB agents with live tmux windows (for display_mode='tmux' agents).
-  // Headless agents have no window, so their windowId stays empty.
+  const dbAgents = listAgentsForLead(lead.leadId)
   const windows = await listWireWindowsInSession(sessionName)
-  const byAgentName = new Map(windows.map((w) => [w.agentName, w.windowId]))
+  const dbByName = new Map(dbAgents.map((a) => [a.name, a]))
+  const windowNames = new Set(windows.map((w) => w.agentName))
 
-  for (const a of agents) {
-    if (a.displayMode === "tmux") {
-      const liveId = byAgentName.get(a.name)
-      if (liveId) a.windowId = liveId
+  // 1. Every live wire-* tmux window is a live agent. Source of truth for
+  //    display_mode='tmux' agents — wire's DB may have marked them 'dead'
+  //    even though the claude child is still running in the window.
+  //    Derive status from pane output (same detection as regular claude
+  //    sessions) so idle/waiting/error actually show up.
+  const statusPromises = windows.map(async (w) => {
+    const derived = await deriveAgentStatusFromWindow(w.windowId)
+    const db = dbByName.get(w.agentName)
+    const agent: WireAgent = {
+      name: w.agentName,
+      agentDef: db?.agentDef ?? "",
+      model: db?.model ?? "",
+      effort: db?.effort ?? "",
+      status: derived,
+      tokens: db?.tokens ?? 0,
+      ccSessionId: db?.ccSessionId ?? "",
+      windowId: w.windowId,
+      unread: db?.unread ?? 0,
+      displayMode: "tmux",
     }
-  }
+    return agent
+  })
+  const tmuxLive = await Promise.all(statusPromises)
 
-  return { lead, agents }
+  // 2. Headless agents have no tmux window — trust wire's DB liveness for them.
+  const HEADLESS_LIVE = new Set(["running", "idle", "waiting"])
+  const headlessLive = dbAgents.filter(
+    (a) =>
+      a.displayMode !== "tmux"
+      && HEADLESS_LIVE.has(a.status)
+      && !windowNames.has(a.name),
+  )
+
+  return { lead, agents: [...tmuxLive, ...headlessLive] }
+}
+
+/**
+ * Capture the tmux window's pane and derive a live Claude Code agent status
+ * from its TUI output. Returns "running" | "waiting" | "idle" | "error".
+ * Falls back to "idle" on any capture failure — a momentary miss shouldn't
+ * make an agent flash red.
+ */
+async function deriveAgentStatusFromWindow(windowId: string): Promise<string> {
+  if (!windowId) return "idle"
+  try {
+    const output = await capturePane(windowId, { startLine: -100 })
+    const s = parseToolStatus(output, "claude")
+    if (s.isWaiting) return "waiting"
+    if (s.hasError) return "error"
+    if (s.isBusy) return "running"
+    return "idle"
+  } catch {
+    return "idle"
+  }
 }

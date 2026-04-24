@@ -548,7 +548,14 @@ export function parseToolStatus(output: string, tool?: string): ToolStatus {
     isWaiting = WAITING_PATTERNS.some(p => p.test(lastLines))
   }
 
-  hasError = ERROR_PATTERNS.some(p => p.test(lastLines))
+  // Only run generic error-string matching for non-claude tools. Claude
+  // conversations routinely contain words like "error:", "failed:",
+  // "traceback", "exception:" in normal debugging discussion — substring
+  // matches produce constant false positives. A crashed/exited Claude
+  // session is already captured by CLAUDE_EXITED_PATTERNS above.
+  if (tool !== "claude") {
+    hasError = ERROR_PATTERNS.some(p => p.test(lastLines))
+  }
 
   return {
     isActive: false, // Determined by activity timestamp

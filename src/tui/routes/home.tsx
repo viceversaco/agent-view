@@ -28,7 +28,7 @@ import { executeShortcut, getShortcutGroupPath } from "@/core/shortcut"
 import { useKeybind } from "@tui/context/keybind"
 import { useKV } from "@tui/context/kv"
 import { DialogUpdate } from "@tui/component/dialog-update"
-import { attachSessionSync, capturePane, wasCommandPaletteRequested, wasSessionListRequested, sendKeys } from "@/core/tmux"
+import { attachSessionSync, capturePane, wasCommandPaletteRequested, sendKeys } from "@/core/tmux"
 import { useCommandDialog } from "@tui/component/dialog-command"
 import type { Session, Group, RemoteSession } from "@/core/types"
 import { isRemoteSession } from "@/core/types"
@@ -287,6 +287,16 @@ export function Home() {
       clearTimeout(previewDebounceTimer)
     }
 
+    // Hibernated sessions have no tmux process — a capture would just flap
+    // between "Loading..." and "No output yet". We render a metadata panel
+    // instead (see the hibernated branch below).
+    if (session?.status === "hibernated") {
+      previewFetchAbort = true
+      setPreviewContent("")
+      setPreviewLoading(false)
+      return
+    }
+
     if (!captureTarget) {
       setPreviewContent("")
       setPreviewLoading(false)
@@ -410,10 +420,9 @@ export function Home() {
       if (wasCommandPaletteRequested()) {
         command.open()
       }
-      // Check if user pressed Ctrl+L to open session list (local only)
-      if (wasSessionListRequested()) {
-        dialog.replace(() => <DialogSessions />)
-      }
+      // Ctrl+L inside an attached local session now opens a tmux display-popup
+      // (see src/core/tmux.conf + src/tui/picker.tsx), so there's no sentinel
+      // to check on return.
     }
   }
 
@@ -434,6 +443,7 @@ export function Home() {
           <DialogSelect
             title={`"${session.title}" is ${session.status} (@${session.remoteName})`}
             options={options}
+            hideInput
             onSelect={async (opt) => {
               dialog.clear()
               try {
@@ -478,6 +488,7 @@ export function Home() {
         <DialogSelect
           title={`"${session.title}" is ${session.status}`}
           options={options}
+          hideInput
           onSelect={async (opt) => {
             dialog.clear()
             try {
@@ -1347,6 +1358,60 @@ export function Home() {
     )
   }
 
+  function HibernatedMetadata() {
+    const s = createMemo(() => selectedSession())
+    const tokens = createMemo(() => {
+      const id = s()?.id
+      return id ? sync.session.getTokens(id) : undefined
+    })
+    const claudeId = createMemo(() => {
+      const v = s()?.toolData?.claudeSessionId
+      return typeof v === "string" ? v : ""
+    })
+
+    return (
+      <box flexDirection="column" flexGrow={1} paddingLeft={2} paddingTop={2} gap={1}>
+        <box flexDirection="row" gap={1}>
+          <text fg={theme.info}>{"\uD83D\uDE34"}</text>
+          <text fg={theme.text} attributes={TextAttributes.BOLD}>Session hibernated</text>
+        </box>
+        <text fg={theme.textMuted}>Tmux pane was killed to free memory. Conversation history is preserved in the Claude transcript.</text>
+
+        <box flexDirection="column" gap={0} paddingTop={1}>
+          <MetaRow label="Created" value={formatRelativeTime(s()!.createdAt)} />
+          <MetaRow label="Last used" value={formatRelativeTime(s()!.lastAccessed)} />
+          <Show when={tokens() !== undefined}>
+            <MetaRow label="Tokens" value={formatTokens(tokens()!)} />
+          </Show>
+          <Show when={s()!.worktreeBranch}>
+            <MetaRow label="Branch" value={s()!.worktreeBranch} />
+          </Show>
+          <Show when={s()!.worktreePath}>
+            <MetaRow label="Worktree" value={truncatePath(s()!.worktreePath, rightWidth() - 14)} />
+          </Show>
+          <Show when={claudeId()}>
+            <MetaRow label="CC session" value={claudeId().slice(0, 8) + "…" + claudeId().slice(-4)} />
+          </Show>
+        </box>
+
+        <box paddingTop={2}>
+          <text fg={theme.textMuted}>
+            Press <span style={{ fg: theme.primary }}>enter</span> to resume (preserves conversation) or restart (fresh session), <span style={{ fg: theme.primary }}>d</span> to delete.
+          </text>
+        </box>
+      </box>
+    )
+  }
+
+  function MetaRow(props: { label: string; value: string }) {
+    return (
+      <box flexDirection="row" gap={2} height={1}>
+        <text fg={theme.textMuted}>{props.label.padEnd(10)}</text>
+        <text fg={theme.text}>{props.value}</text>
+      </box>
+    )
+  }
+
   return (
     <box
       flexDirection="column"
@@ -1477,27 +1542,35 @@ export function Home() {
                 <box flexDirection="column" flexGrow={1}>
                   <PreviewHeader />
 
-                  {/* Terminal output */}
-                  <scrollbox flexGrow={1} scrollbarOptions={{ visible: true }} ref={(r: ScrollBoxRenderable) => { previewScrollRef = r }}>
-                    <Show
-                      when={previewLines().length > 0}
-                      fallback={
-                        <box paddingLeft={1} paddingTop={1}>
-                          <text fg={theme.textMuted}>
-                            {previewLoading() ? "Loading..." : "No output yet"}
-                          </text>
-                        </box>
-                      }
-                    >
-                      <box flexDirection="column" paddingLeft={1}>
-                        <For each={previewLines().slice(-50)}>
-                          {(line) => (
-                            <text fg={theme.text}>{stripAnsi(line).slice(0, rightWidth() - 4)}</text>
-                          )}
-                        </For>
-                      </box>
-                    </Show>
-                  </scrollbox>
+                  {/* Hibernated sessions have no tmux to capture; show
+                      metadata instead of a flapping empty terminal. */}
+                  <Show
+                    when={selectedSession()?.status === "hibernated"}
+                    fallback={
+                      <scrollbox flexGrow={1} scrollbarOptions={{ visible: true }} ref={(r: ScrollBoxRenderable) => { previewScrollRef = r }}>
+                        <Show
+                          when={previewLines().length > 0}
+                          fallback={
+                            <box paddingLeft={1} paddingTop={1}>
+                              <text fg={theme.textMuted}>
+                                {previewLoading() ? "Loading..." : "No output yet"}
+                              </text>
+                            </box>
+                          }
+                        >
+                          <box flexDirection="column" paddingLeft={1}>
+                            <For each={previewLines().slice(-50)}>
+                              {(line) => (
+                                <text fg={theme.text}>{stripAnsi(line).slice(0, rightWidth() - 4)}</text>
+                              )}
+                            </For>
+                          </box>
+                        </Show>
+                      </scrollbox>
+                    }
+                  >
+                    <HibernatedMetadata />
+                  </Show>
                 </box>
               </Show>
             </box>
