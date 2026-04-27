@@ -20,6 +20,7 @@ export type CLICommand =
   | { type: "wake"; id: string }
   | { type: "auto-hibernate"; minutes?: number }
   | { type: "picker" }
+  | { type: "watch-titles" }
 
 export interface NewOptions {
   path: string
@@ -67,6 +68,10 @@ export function parseArgs(argv: string[]): CLICommand {
 
   if (getFlag(args, "--picker")) {
     return { type: "picker" }
+  }
+
+  if (getFlag(args, "--watch-titles")) {
+    return { type: "watch-titles" }
   }
 
   if (getFlag(args, "--new") || getFlag(args, "-n")) {

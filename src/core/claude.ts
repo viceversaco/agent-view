@@ -9,7 +9,7 @@
 
 import { homedir } from "os"
 import path from "path"
-import { readdirSync, statSync, readFileSync, existsSync, mkdirSync, copyFileSync } from "fs"
+import { readdirSync, statSync, readFileSync, existsSync, mkdirSync, copyFileSync, openSync, readSync, closeSync } from "fs"
 import type { ClaudeOptions } from "./types"
 
 // =============================================================================
@@ -259,6 +259,8 @@ export interface ForkCommandOptions {
   parentSessionId: string
   /** New session ID for the forked session (must be pre-generated) */
   newSessionId: string
+  /** Optional display name for the forked session (passed via --name) */
+  name?: string
 }
 
 /**
@@ -278,6 +280,10 @@ export function buildForkCommand(options: ForkCommandOptions): string {
   // Escape single quotes for shell safety
   const escapedPath = options.projectPath.replace(/'/g, "'\\''")
 
+  const nameFlag = options.name && options.name.trim()
+    ? ` --name ${shellSingleQuote(options.name.trim())}`
+    : ""
+
   // Build the command:
   // - cd to project directory
   // - set tmux env var for session tracking
@@ -285,7 +291,7 @@ export function buildForkCommand(options: ForkCommandOptions): string {
   return (
     `cd '${escapedPath}' && ` +
     `tmux set-environment CLAUDE_SESSION_ID "${options.newSessionId}"; ` +
-    `claude --session-id "${options.newSessionId}" --resume ${options.parentSessionId} --fork-session`
+    `claude --session-id "${options.newSessionId}" --resume ${options.parentSessionId} --fork-session${nameFlag}`
   )
 }
 
@@ -337,12 +343,20 @@ export function copySessionToProject(
 // =============================================================================
 
 /**
+ * Shell-quote a string for safe use inside a single-quoted argument.
+ */
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`
+}
+
+/**
  * Build the Claude command based on options.
  *
  * @param options - Claude session options
- * @returns Command string (e.g., "claude", "claude --resume", etc.)
+ * @param name - Optional session display name (passed via --name)
+ * @returns Command string (e.g., "claude", "claude --resume --name 'foo'", etc.)
  */
-export function buildClaudeCommand(options?: ClaudeOptions): string {
+export function buildClaudeCommand(options?: ClaudeOptions, name?: string): string {
   const parts: string[] = ["claude"]
 
   if (options?.sessionMode === "resume") {
@@ -351,6 +365,10 @@ export function buildClaudeCommand(options?: ClaudeOptions): string {
 
   if (options?.skipPermissions) {
     parts.push("--dangerously-skip-permissions")
+  }
+
+  if (name && name.trim()) {
+    parts.push(`--name ${shellSingleQuote(name.trim())}`)
   }
 
   return parts.join(" ")
@@ -395,5 +413,102 @@ export function getClaudeSessionInfo(projectPath: string): ClaudeSessionInfo | n
     sessionId,
     projectPath,
     lastModified: new Date()
+  }
+}
+
+// =============================================================================
+// Custom Title Sync (claude /rename → agent-view title)
+// =============================================================================
+
+/**
+ * Cache: sessionId → { mtimeMs, title }. Lets callers skip re-reading
+ * unchanged transcripts. The title may be `null` if the file has no
+ * custom-title record yet — we still cache the mtime to avoid rescanning.
+ */
+const customTitleCache = new Map<string, { mtimeMs: number; title: string | null }>()
+
+/**
+ * Read the most recent `custom-title` record from a Claude session transcript.
+ *
+ * Claude writes a JSON line like `{"type":"custom-title","customTitle":"...","sessionId":"..."}`
+ * whenever the session is named (via `--name` at launch or `/rename` mid-session).
+ * The latest occurrence wins, so we scan the file backward in chunks for efficiency
+ * — typical transcripts have the most recent rename within the last few KB.
+ *
+ * Returns `null` if no custom-title record exists, the file is missing, or on read error.
+ * Results are cached by sessionId until the file's mtime advances.
+ */
+export function getCustomTitle(projectPath: string, sessionId: string): string | null {
+  const sessionFile = getSessionFilePath(projectPath, sessionId)
+
+  let mtimeMs: number
+  try {
+    mtimeMs = statSync(sessionFile).mtimeMs
+  } catch {
+    customTitleCache.delete(sessionId)
+    return null
+  }
+
+  const cached = customTitleCache.get(sessionId)
+  if (cached && cached.mtimeMs === mtimeMs) {
+    return cached.title
+  }
+
+  const title = scanLastCustomTitle(sessionFile)
+  customTitleCache.set(sessionId, { mtimeMs, title })
+  return title
+}
+
+/**
+ * Scan the file backward in 64KB chunks looking for the most recent line
+ * matching `"type":"custom-title"`. Returns the customTitle string or null.
+ */
+function scanLastCustomTitle(filePath: string): string | null {
+  const CHUNK = 64 * 1024
+  let fd: number | null = null
+  try {
+    fd = openSync(filePath, "r")
+    const size = statSync(filePath).size
+    if (size === 0) return null
+
+    let position = size
+    let leftover = ""
+    const buf = Buffer.alloc(CHUNK)
+
+    while (position > 0) {
+      const readLen = Math.min(CHUNK, position)
+      position -= readLen
+      const bytesRead = readSync(fd, buf, 0, readLen, position)
+      const chunk = buf.subarray(0, bytesRead).toString("utf8") + leftover
+
+      // Save partial first line for the next (earlier) chunk to prepend.
+      const firstNewline = chunk.indexOf("\n")
+      if (position > 0 && firstNewline !== -1) {
+        leftover = chunk.slice(0, firstNewline)
+      } else {
+        leftover = ""
+      }
+
+      const lines = chunk.slice(firstNewline === -1 || position === 0 ? 0 : firstNewline + 1).split("\n")
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i]
+        if (!line || !line.includes('"type":"custom-title"')) continue
+        try {
+          const obj = JSON.parse(line)
+          if (obj && obj.type === "custom-title" && typeof obj.customTitle === "string") {
+            return obj.customTitle
+          }
+        } catch {
+          // Malformed line — keep scanning.
+        }
+      }
+    }
+    return null
+  } catch {
+    return null
+  } finally {
+    if (fd !== null) {
+      try { closeSync(fd) } catch {}
+    }
   }
 }

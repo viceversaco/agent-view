@@ -12,7 +12,7 @@ import { randomUUID } from "crypto"
 import path from "path"
 import fs from "fs"
 import os from "os"
-import { buildForkCommand, buildClaudeCommand, copySessionToProject, sessionFileExists, getClaudeSessionID } from "./claude"
+import { buildForkCommand, buildClaudeCommand, copySessionToProject, sessionFileExists, getClaudeSessionID, getCustomTitle } from "./claude"
 import { getConfig, saveConfig } from "./config"
 import { addRecent } from "./recents"
 import { getWireInfoForSession, isWireAvailable, type WireSessionInfo } from "./wire"
@@ -91,6 +91,7 @@ export class SessionManager {
     const sessions = storage.loadSessions()
 
     this.backfillClaudeSessionIds(sessions)
+    await this.syncTitlesFromClaude(sessions)
 
     const config = getConfig()
     const autoHibernateMs = (config.autoHibernateMinutes || 0) * 60 * 1000
@@ -308,6 +309,43 @@ export class SessionManager {
     }
   }
 
+  /**
+   * Sync session titles FROM claude back into agent-view.
+   *
+   * Claude writes a `{"type":"custom-title","customTitle":"..."}` line to the
+   * session transcript whenever the session is named — at launch via `--name`,
+   * or mid-session via the `/rename` command. We read the latest such record
+   * (mtime-cached, so unchanged files cost a single stat) and mirror the title
+   * back into agent-view's storage + the tmux window title.
+   *
+   * Direction: claude → agent-view only. agent-view's own title prompt updates
+   * its side directly via `updateTitle()`; if the user later runs `/rename`
+   * inside claude, that becomes canonical (most-recent-rename wins).
+   */
+  private async syncTitlesFromClaude(sessions: Session[]): Promise<void> {
+    const storage = getStorage()
+    for (const session of sessions) {
+      if (session.tool !== "claude") continue
+      const claudeSessionId = session.toolData?.claudeSessionId
+      if (typeof claudeSessionId !== "string") continue
+
+      const customTitle = getCustomTitle(session.projectPath, claudeSessionId)
+      if (!customTitle) continue
+      if (customTitle === session.title) continue
+
+      session.title = customTitle
+      storage.updateSessionField(session.id, "title", customTitle)
+      if (session.tmuxSession) {
+        try {
+          await tmux.renameWindow(session.tmuxSession, customTitle)
+        } catch {
+          // tmux session might be gone — ignore
+        }
+      }
+      log("Synced title from claude:", session.id, "->", customTitle)
+    }
+  }
+
   async create(options: SessionCreateOptions): Promise<Session> {
     log("create() called with options:", options)
     const storage = getStorage()
@@ -335,10 +373,10 @@ export class SessionManager {
       command = options.command
     } else if (options.tool === "claude" && claudeSessionId) {
       // New Claude session with our generated session ID
-      const baseCommand = buildClaudeCommand(options.claudeOptions)
+      const baseCommand = buildClaudeCommand(options.claudeOptions, title)
       command = `${baseCommand} --session-id "${claudeSessionId}"`
     } else if (options.tool === "claude" && options.claudeOptions) {
-      command = buildClaudeCommand(options.claudeOptions)
+      command = buildClaudeCommand(options.claudeOptions, title)
     } else {
       command = getToolCommand(options.tool)
     }
@@ -548,16 +586,18 @@ export class SessionManager {
     log("Generated new Claude session ID:", newClaudeSessionId)
 
     // Step 4: Build the fork command
+    const forkTitle = options.title || `${source.title}-fork`
     const forkCommand = buildForkCommand({
       projectPath,
       parentSessionId: parentClaudeSessionId,
-      newSessionId: newClaudeSessionId
+      newSessionId: newClaudeSessionId,
+      name: forkTitle
     })
     log("Fork command:", forkCommand)
 
     // Step 5: Create the new session
     const newSession = await this.create({
-      title: options.title || `${source.title}-fork`,
+      title: forkTitle,
       projectPath,
       groupPath: source.groupPath,
       tool: "claude",

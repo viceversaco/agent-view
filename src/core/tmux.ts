@@ -277,11 +277,20 @@ export async function renameSession(oldName: string, newName: string): Promise<v
 }
 
 /**
- * Rename just the tmux window (for display purposes)
+ * Rename just the tmux window (for display purposes).
+ *
+ * Also forces a status-bar refresh — tmux normally redraws status only on
+ * `status-interval` (default 15s), so without `refresh-client -S` the renamed
+ * window-name in the status bar lags until the next tick or a detach/reattach.
  */
 export async function renameWindow(sessionName: string, windowTitle: string): Promise<void> {
   try {
     await execAsync(tmuxCmd(`rename-window -t "${sessionName}" "${windowTitle}"`))
+    try {
+      await execAsync(tmuxCmd(`refresh-client -S -t "${sessionName}"`))
+    } catch {
+      // No attached client — nothing to refresh
+    }
   } catch {
     // Session might not exist
   }
@@ -742,7 +751,7 @@ export async function getSessionsMemoryKB(sessionNames: string[]): Promise<Map<s
 }
 
 export function attachSessionSync(sessionName: string, windowId?: string): void {
-  const { spawnSync, execSync } = require("child_process")
+  const { spawnSync, execSync, spawn } = require("child_process")
 
   try {
     fs.unlinkSync(COMMAND_PALETTE_SIGNAL)
@@ -766,6 +775,30 @@ export function attachSessionSync(sessionName: string, windowId?: string): void 
     }
   }
 
+  // Spawn a background title-watcher subprocess. tmux attach below uses
+  // spawnSync which freezes our event loop, so the periodic refresh that
+  // would normally pick up `/rename` inside claude can't run. The watcher
+  // process polls independently and renames tmux windows in real time.
+  let watcher: { pid: number | undefined; kill: (sig?: NodeJS.Signals) => boolean } | null = null
+  try {
+    // For the bun-compiled `av` binary, execPath is self-contained so we just
+    // re-invoke it with the --watch-titles flag. In dev (`bun run`), execPath
+    // is `bun` and argv[1] is the entry script — we need both.
+    const isCompiled = process.execPath.endsWith("agent-view") || process.execPath.endsWith("/av")
+    const cmd = isCompiled ? process.execPath : process.execPath
+    const args = isCompiled
+      ? ["--watch-titles"]
+      : process.argv[1]
+        ? [process.argv[1], "--watch-titles"]
+        : ["--watch-titles"]
+    watcher = spawn(cmd, args, {
+      detached: false,
+      stdio: "ignore"
+    })
+  } catch {
+    watcher = null
+  }
+
   // Exit alternate screen buffer (TUI uses this)
   process.stdout.write("\x1b[?1049l")
   process.stdout.write("\x1b[2J\x1b[H")
@@ -779,6 +812,11 @@ export function attachSessionSync(sessionName: string, windowId?: string): void 
     stdio: "inherit",
     env
   })
+
+  // Stop the watcher now that the dashboard's own refresh loop is back in charge
+  if (watcher) {
+    try { watcher.kill("SIGTERM") } catch {}
+  }
 
   // Clear screen and re-enter alternate buffer for TUI
   process.stdout.write("\x1b[2J\x1b[H")

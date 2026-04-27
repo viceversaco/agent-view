@@ -66,6 +66,11 @@ async function launchPicker(): Promise<void> {
   await picker()
 }
 
+async function launchTitleWatcher(): Promise<void> {
+  const { watchTitles } = await import("./cli/title-watcher")
+  await watchTitles()
+}
+
 async function main() {
   const command = parseArgs(process.argv)
 
@@ -94,6 +99,16 @@ async function main() {
       await launchPicker()
     } catch (error) {
       console.error("Picker error:", error)
+      process.exit(1)
+    }
+    return
+  }
+
+  if (command.type === "watch-titles") {
+    try {
+      await launchTitleWatcher()
+    } catch (error) {
+      // Silent failure — this is a background helper, don't pollute terminals
       process.exit(1)
     }
     return

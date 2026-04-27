@@ -59,6 +59,31 @@ describe("buildClaudeCommand", () => {
     const result = buildClaudeCommand(options)
     expect(result).toBe("claude")
   })
+
+  test("appends --name when name provided", () => {
+    const result = buildClaudeCommand({ sessionMode: "new" }, "My Session")
+    expect(result).toBe("claude --name 'My Session'")
+  })
+
+  test("appends --name with resume", () => {
+    const result = buildClaudeCommand({ sessionMode: "resume" }, "Resumed Work")
+    expect(result).toBe("claude --resume --name 'Resumed Work'")
+  })
+
+  test("escapes single quotes in name", () => {
+    const result = buildClaudeCommand({ sessionMode: "new" }, "Robbie's session")
+    expect(result).toBe("claude --name 'Robbie'\\''s session'")
+  })
+
+  test("ignores empty/whitespace-only name", () => {
+    expect(buildClaudeCommand({ sessionMode: "new" }, "")).toBe("claude")
+    expect(buildClaudeCommand({ sessionMode: "new" }, "   ")).toBe("claude")
+  })
+
+  test("trims name", () => {
+    const result = buildClaudeCommand({ sessionMode: "new" }, "  spaced  ")
+    expect(result).toBe("claude --name 'spaced'")
+  })
 })
 
 // =============================================================================
@@ -152,6 +177,28 @@ describe("buildForkCommand", () => {
       }
       const result = buildForkCommand(options)
       expect(result).toContain("cd '/path/to/project-name_v2.0'")
+    })
+  })
+
+  describe("name flag", () => {
+    test("appends --name when name provided", () => {
+      const result = buildForkCommand({ ...defaultOptions, name: "Forked Work" })
+      expect(result).toContain("--fork-session --name 'Forked Work'")
+    })
+
+    test("escapes single quotes in name", () => {
+      const result = buildForkCommand({ ...defaultOptions, name: "Robbie's fork" })
+      expect(result).toContain("--name 'Robbie'\\''s fork'")
+    })
+
+    test("omits --name when not provided", () => {
+      const result = buildForkCommand(defaultOptions)
+      expect(result).not.toContain("--name")
+    })
+
+    test("omits --name when empty/whitespace", () => {
+      const result = buildForkCommand({ ...defaultOptions, name: "   " })
+      expect(result).not.toContain("--name")
     })
   })
 
