@@ -28,7 +28,7 @@ import { executeShortcut, getShortcutGroupPath } from "@/core/shortcut"
 import { useKeybind } from "@tui/context/keybind"
 import { useKV } from "@tui/context/kv"
 import { DialogUpdate } from "@tui/component/dialog-update"
-import { attachSessionSync, capturePane, wasCommandPaletteRequested, sendKeys } from "@/core/tmux"
+import { attachSessionSync, capturePane, resizeWindowManual, wasCommandPaletteRequested, sendKeys } from "@/core/tmux"
 import { useCommandDialog } from "@tui/component/dialog-command"
 import type { Session, Group, RemoteSession } from "@/core/types"
 import { isRemoteSession } from "@/core/types"
@@ -282,6 +282,12 @@ export function Home() {
     const wireSel = selectedWireAgent()
     const session = wireSel ? undefined : selectedSession()
     const captureTarget = wireSel?.agent.windowId || session?.tmuxSession
+    // Track preview-area dimensions so this effect re-runs (debounced) when the
+    // user drags the sidebar — we resize the tmux pane to match before capturing
+    // so the underlying TUI re-renders at the new width instead of being shown
+    // at its old width and truncated.
+    const paneWidth = Math.max(20, rightWidth() - 2)
+    const paneHeight = Math.max(10, dimensions().height - 8)
 
     if (previewDebounceTimer) {
       clearTimeout(previewDebounceTimer)
@@ -320,6 +326,22 @@ export function Home() {
       if (previewFetchAbort) return
 
       try {
+        // Resize the tmux pane to match the preview area so the underlying
+        // TUI (claude, etc.) redraws at the new width. Wrapping pre-rendered
+        // box-draw / right-aligned content client-side garbles the output;
+        // letting the app itself reflow gives a clean redraw. agent-view's
+        // tmux server has no other clients while the dashboard is showing,
+        // so this is safe — when the user attaches, tmux resizes the pane
+        // back to the attached client's terminal size automatically.
+        try {
+          await resizeWindowManual(captureTarget, paneWidth, paneHeight)
+          // Give the app a moment to handle SIGWINCH and redraw
+          await new Promise((r) => setTimeout(r, 80))
+          if (previewFetchAbort) return
+        } catch {
+          // resize can fail if the target vanished — still try the capture
+        }
+
         const content = await capturePane(captureTarget, {
           startLine: -200, // Last 200 lines
           join: true
