@@ -71,6 +71,11 @@ async function launchTitleWatcher(): Promise<void> {
   await watchTitles()
 }
 
+async function launchTermToggle(): Promise<void> {
+  const { termToggle } = await import("./cli/term-toggle")
+  await termToggle()
+}
+
 async function main() {
   const command = parseArgs(process.argv)
 
@@ -109,6 +114,15 @@ async function main() {
       await launchTitleWatcher()
     } catch (error) {
       // Silent failure — this is a background helper, don't pollute terminals
+      process.exit(1)
+    }
+    return
+  }
+
+  if (command.type === "term-toggle") {
+    try {
+      await launchTermToggle()
+    } catch {
       process.exit(1)
     }
     return

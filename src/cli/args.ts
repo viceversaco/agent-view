@@ -21,6 +21,7 @@ export type CLICommand =
   | { type: "auto-hibernate"; minutes?: number }
   | { type: "picker" }
   | { type: "watch-titles" }
+  | { type: "term-toggle" }
 
 export interface NewOptions {
   path: string
@@ -72,6 +73,10 @@ export function parseArgs(argv: string[]): CLICommand {
 
   if (getFlag(args, "--watch-titles")) {
     return { type: "watch-titles" }
+  }
+
+  if (getFlag(args, "--term-toggle")) {
+    return { type: "term-toggle" }
   }
 
   if (getFlag(args, "--new") || getFlag(args, "-n")) {
