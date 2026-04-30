@@ -97,3 +97,29 @@ bun test         # Run tests
 ## Settings Dialog Convention
 
 When adding a new feature that has user-facing configuration (i.e. a new field in `AppConfig` in `src/core/config.ts`), you **must** also expose it in the TUI settings dialog at `src/tui/component/dialog-settings.tsx`. This ensures all config is discoverable via the `c` keybind on the home screen, not just via manual config.json editing. Follow the existing pattern: add an entry to the `options` array in `showSettingsList()` and a corresponding `show*()` method that uses `DialogSelect`.
+
+## Modifying tmux Configuration
+
+The tmux config lives at `src/core/tmux.conf` and is inlined into the compiled binary. At runtime, `ensureConfig()` in `src/core/tmux.ts` writes it to `~/.agent-view/tmux.conf` — but only when the inlined content has changed since the last write.
+
+**Two-layer staleness gotcha when iterating on tmux.conf:**
+
+1. `bun run install-local` rebuilds the binary but does **not** push the new conf to disk. The disk conf is only rewritten next time `av` starts (and `ensureConfig()` notices a content diff).
+2. The running tmux server (`-L agent-view`) only reads its config at startup. Live changes to the disk file don't apply automatically.
+
+**To apply tmux conf changes to a running server without losing sessions:**
+
+```bash
+# 1. rebuild + install (puts the new conf inside the binary)
+bun run install-local
+
+# 2. push the new conf to disk (av only does this on next start)
+cp src/core/tmux.conf ~/.agent-view/tmux.conf
+
+# 3. live-reload the running tmux server
+tmux -L agent-view source-file ~/.agent-view/tmux.conf
+```
+
+Full reset alternative (kills every session on the agent-view socket): `tmux -L agent-view kill-server`.
+
+Stateful options like `set-option -g window-size <mode>` or per-window sizes set during a prior run can persist on existing windows even after a `source-file`. To force a resnap: `tmux -L agent-view set-option -t <session> window-size latest && tmux -L agent-view resize-window -t <session> -A`.
