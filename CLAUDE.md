@@ -2,6 +2,13 @@
 
 OpenTUI-based terminal interface for managing and monitoring AI coding agent sessions.
 
+## Documentation
+
+- **This file (`CLAUDE.md`)** — in-repo dev guide: structure, conventions, build/dev workflows.
+- **`README.md`** — user-facing install & usage.
+- **`CHANGELOG.md`** — release notes.
+- **Design / architecture (vault):** `/mnt/c/Users/robbi/Agentic/MyVault/Projects/Advanced Personal AI System/Wire Agent-View Integration.md` — high-level design, decisions, integration with the Wire agent-orchestration system, and how this project fits into the broader AI-tooling stack. Read this for *why*; read this `CLAUDE.md` for *how*.
+
 ## Tech Stack
 
 - **Runtime:** Bun
@@ -14,28 +21,50 @@ OpenTUI-based terminal interface for managing and monitoring AI coding agent ses
 
 ```
 src/
-├── cli/           # CLI entry point
-├── core/          # Core business logic
-│   ├── git.ts     # Git/worktree utilities
-│   ├── history.ts # History manager for autocomplete
-│   ├── session.ts # Session lifecycle management
-│   ├── storage.ts # SQLite storage layer
-│   ├── tmux.ts    # tmux session control
-│   └── types.ts   # TypeScript types
-└── tui/           # Terminal UI
-    ├── component/ # Reusable components (dialogs)
-    ├── context/   # Solid.js contexts (theme, sync, routes)
-    ├── routes/    # Page components (home, session)
-    └── ui/        # Base UI components (dialog, toast, autocomplete)
+├── index.ts                # Entry point — argv parse, dispatch
+├── cli/
+│   ├── args.ts             # CLI arg parser (CLICommand union)
+│   ├── commands.ts         # Headless command handlers (--new, --list, ...)
+│   ├── term-toggle.ts      # F12 hide/unhide term panes (break-pane/join-pane)
+│   └── title-watcher.ts    # Background subprocess: poll claude transcripts → tmux rename-window
+├── core/
+│   ├── claude.ts           # Claude command builders, custom-title transcript scan
+│   ├── config.ts           # ~/.agent-view/config.json
+│   ├── git.ts              # Git/worktree utilities
+│   ├── history.ts          # Autocomplete history
+│   ├── recents.ts          # Recent paths/branches
+│   ├── remote.ts           # Remote session metadata
+│   ├── session.ts          # SessionManager — lifecycle, status polling
+│   ├── shortcut.ts         # Saved-shortcut spawning
+│   ├── ssh.ts              # SSH attach for remote sessions
+│   ├── storage.ts          # SQLite (bun:sqlite, WAL)
+│   ├── tmux.conf           # Inlined tmux config (written to ~/.agent-view/tmux.conf at runtime)
+│   ├── tmux.ts             # tmux shell-out helpers, attachSessionSync
+│   ├── tokens.ts           # Token-usage parsing
+│   ├── types.ts            # Shared types (Session, Group, etc.)
+│   ├── updater.ts          # Self-update check
+│   └── wire.ts             # Wire agent integration (nested wire-* tmux windows)
+└── tui/
+    ├── app.tsx             # Main TUI app + provider stack
+    ├── picker.tsx          # Ctrl+L tmux-popup session picker (minimal app)
+    ├── component/          # Dialogs (new/fork/rename/sessions/settings/...)
+    ├── context/            # Solid.js providers (theme/sync/route/keybind/kv/config/...)
+    ├── routes/             # Page components (home.tsx)
+    ├── ui/                 # Base UI primitives (DialogSelect, Toast, ...)
+    └── util/               # Group/session/status helpers
 ```
 
 ## Key Features
 
-- **Session Management:** Create, stop, restart, delete AI agent sessions
-- **Multiple Tools:** Claude Code, OpenCode, Gemini, Codex, Custom commands
+- **Session Management:** Create, stop, restart, delete, fork, hibernate/wake AI agent sessions
+- **Multiple Tools:** Claude Code, OpenCode, Gemini, Codex, Custom commands, plain shell
 - **Git Worktrees:** Create sessions in isolated git worktrees
 - **Auto-suggestions:** Fuzzy search for previously used paths and branch names
-- **Status Monitoring:** Real-time session status (running, waiting, idle, error)
+- **Status Monitoring:** Real-time session status (running, waiting, idle, error, hibernated)
+- **Bidirectional Title Sync:** `/rename` inside Claude propagates to tmux + agent-view storage; agent-view's session title is passed to claude via `claude --name` so it shows in `/resume`.
+- **Remote Sessions:** SSH-attached sessions managed alongside local ones.
+- **Wire Integration:** Nested wire-agent tmux windows surfaced in the dashboard and Ctrl+L picker.
+- **Term-pane Layout:** Ctrl+T cycles 1 → 2 → 3 panes (claude + bottom term + bottom-right term); F12 hides/unhides terms preserving shell state; F9/F10 resize.
 
 ## Installation
 
@@ -87,12 +116,21 @@ bun test         # Run tests
 
 ## Important Files
 
-- `src/tui/component/dialog-new.tsx` - New session dialog with tool selection
-- `src/tui/component/dialog-settings.tsx` - Settings dialog (press `c` in home screen)
-- `src/tui/routes/home.tsx` - Main home screen with session list
-- `src/core/session.ts` - Session creation and lifecycle
-- `src/core/config.ts` - App configuration (`~/.agent-view/config.json`)
-- `src/core/git.ts` - Git worktree operations
+- `src/tui/routes/home.tsx` — Main dashboard (session list + preview)
+- `src/tui/app.tsx` — Provider stack and top-level keybinds
+- `src/tui/picker.tsx` — Ctrl+L tmux-popup session picker
+- `src/tui/component/dialog-new.tsx` — New session dialog
+- `src/tui/component/dialog-settings.tsx` — Settings dialog (press `c` on home)
+- `src/core/session.ts` — `SessionManager` — lifecycle, 500ms status polling
+- `src/core/storage.ts` — SQLite (sessions, groups, shortcuts, recents)
+- `src/core/tmux.ts` — tmux shell-out, `attachSessionSync`, conf writer
+- `src/core/tmux.conf` — tmux config (inlined into binary; see "Modifying tmux Configuration" below)
+- `src/core/claude.ts` — Claude command builders, custom-title transcript scan
+- `src/core/wire.ts` — Wire agent discovery / nested tmux windows
+- `src/core/config.ts` — App config (`~/.agent-view/config.json`)
+- `src/core/git.ts` — Worktree operations
+- `src/cli/title-watcher.ts` — Background helper: keeps tmux window names in sync with claude `/rename`
+- `src/cli/term-toggle.ts` — F12 break-pane / join-pane logic for the term layer
 
 ## Settings Dialog Convention
 
