@@ -7,7 +7,7 @@ OpenTUI-based terminal interface for managing and monitoring AI coding agent ses
 - **This file (`CLAUDE.md`)** — in-repo dev guide: structure, conventions, build/dev workflows.
 - **`README.md`** — user-facing install & usage.
 - **`CHANGELOG.md`** — release notes.
-- **Design / architecture (vault):** `/mnt/c/Users/robbi/Agentic/MyVault/Projects/Advanced Personal AI System/Wire Agent-View Integration.md` — high-level design, decisions, integration with the Wire agent-orchestration system, and how this project fits into the broader AI-tooling stack. Read this for *why*; read this `CLAUDE.md` for *how*.
+- **Design / architecture (Obsidian vault, local-only):** the note `Wire Agent-View Integration` (under `Projects/Advanced Personal AI System/`) — high-level design, decisions, integration with the Wire agent-orchestration system, and how this project fits into the broader AI-tooling stack. Read this for *why*; read this `CLAUDE.md` for *how*.
 
 ## Tech Stack
 
