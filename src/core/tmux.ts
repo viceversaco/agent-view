@@ -362,34 +362,6 @@ export async function resizePane(name: string, width: number, height: number): P
 }
 
 /**
- * Resize a tmux window to specific dimensions.
- *
- * Used by the dashboard preview to make the previewed app redraw at the
- * preview area's width. Sets `window-size manual` first because tmux's
- * default `latest` behavior re-snaps the window to the last attached client's
- * size and silently ignores manual resizes.
- *
- * Callers that follow this with an attach should call
- * `setWindowSizeLatest(name)` so tmux auto-fits the attached terminal.
- */
-export async function resizeWindowManual(name: string, width: number, height: number): Promise<void> {
-  await execAsync(tmuxCmd(`set-option -t "${name}" window-size manual`))
-  await execAsync(tmuxCmd(`resize-window -t "${name}" -x ${width} -y ${height}`))
-}
-
-/**
- * Restore tmux's default `window-size latest` behavior so the next attach
- * auto-resizes the window to fit the attached client's terminal.
- */
-export async function setWindowSizeLatest(name: string): Promise<void> {
-  try {
-    await execAsync(tmuxCmd(`set-option -t "${name}" window-size latest`))
-  } catch {
-    // Best-effort
-  }
-}
-
-/**
  * Attach to a tmux session (replaces current terminal)
  */
 export function attachSession(name: string): void {
@@ -801,16 +773,6 @@ export function attachSessionSync(sessionName: string, windowId?: string): void 
     } catch {
       // If window doesn't exist, fall through and attach to session normally
     }
-  }
-
-  // Restore tmux's auto-resize so the window fits the attaching terminal.
-  // The dashboard preview sets `window-size manual` and resizes the window
-  // to match the preview area; without this reset, the user would attach
-  // to a tiny window stuck at the preview's last size.
-  try {
-    execSync(tmuxCmd(`set-option -t "${sessionName}" window-size latest`), { stdio: "ignore" })
-  } catch {
-    // Best-effort
   }
 
   // Spawn a background title-watcher subprocess. tmux attach below uses
